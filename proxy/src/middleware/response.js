@@ -1,6 +1,6 @@
 'use strict';
 
-const { ProxyError } = require('../utils/errors');
+const { ProxyError, isRetryableError } = require('../utils/errors');
 
 function sendJson(res, status, body) {
   if (res.headersSent) return;
@@ -27,7 +27,8 @@ function sendRouteError(res, err) {
         code: err.code,
         classifiedCode: err.classifiedCode || err.code,
         legacyCode: err.legacyCode || err.code,
-        retryable: err.retryable === true,
+        retryable: typeof err.retryable === 'boolean'
+          ? err.retryable : isRetryableError(err),
         noRetry: err.noRetry === true,
         message: err.message,
         details: err.details || [],

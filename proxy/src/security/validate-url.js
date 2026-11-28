@@ -4,7 +4,7 @@ const dns = require('node:dns').promises;
 const net = require('node:net');
 const { isUnsafeIp } = require('./ip');
 const { config } = require('../config');
-const { proxyError } = require('../utils/errors');
+const { proxyError, classifyError } = require('../utils/errors');
 
 function sleep(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
@@ -71,7 +71,7 @@ async function lookupWithRetry(hostname, options) {
       : 'The stream host could not be resolved.'
   );
   error.details = ['Tried ' + (retries + 1) + ' DNS lookup attempt(s).'];
-  throw error;
+  throw classifyError(error);
 }
 
 function orderedAddresses(records) {
@@ -103,7 +103,8 @@ async function resolveSafeAddress(hostname, options) {
     var source = injected || [{ address: hostname, family: net.isIP(hostname) }];
     var direct = orderedAddresses(source);
     if (!direct.length) {
-      throw proxyError(502, 'DNS_FAILURE', 'The stream host could not be resolved.');
+      throw classifyError(proxyError(502, 'DNS_FAILURE',
+        'The stream host could not be resolved.'));
     }
     if (!options.allowPrivate) {
       var directSafe = direct.filter(function (record) { return !isUnsafeIp(record.address); });

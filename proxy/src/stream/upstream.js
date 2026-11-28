@@ -6,7 +6,12 @@ const net = require('node:net');
 const dnsCallback = require('node:dns');
 const { validateUrl } = require('../security/validate-url');
 const { config } = require('../config');
-const { proxyError } = require('../utils/errors');
+const {
+  proxyError,
+  classifyError,
+  isRetryableError,
+  LEGACY_CLASSIFICATION
+} = require('../utils/errors');
 const { safeLog } = require('../utils/redact');
 const { createIdleGuard } = require('./idle-timeout');
 
@@ -25,37 +30,11 @@ function clientClosedError() {
   return error;
 }
 
-// Keep the public `code` backward compatible with deployed frontends. The new
-// `classifiedCode` distinguishes the actual connection phase without exposing
-// private addresses or raw socket details in user-facing messages.
-var LEGACY_CLASSIFICATION = {
-  DNS_TIMEOUT: 'DNS_LOOKUP_FAILED',
-  CONNECT_TIMEOUT: 'TCP_CONNECT_TIMEOUT',
-  TLS_TIMEOUT: 'TLS_HANDSHAKE_TIMEOUT',
-  UPSTREAM_TIMEOUT: 'UPSTREAM_HEADERS_TIMEOUT'
-};
-
 var RETRY_LIMITS = {
   sameIpRetries: { fallback: 2, min: 0, max: 4 },
   maxConnectionAttempts: { fallback: 8, min: 1, max: 32 },
   retryBackoffMs: { fallback: 500, min: 0, max: 5000 },
   dnsReResolveRetries: { fallback: 1, min: 0, max: 3 }
-};
-
-var RETRYABLE_CODES = {
-  DNS_FAILURE: true,
-  DNS_TIMEOUT: true,
-  DNS_LOOKUP_FAILED: true,
-  CONNECT_TIMEOUT: true,
-  TCP_CONNECT_TIMEOUT: true,
-  TCP_CONNECT_FAILED: true,
-  TCP_CONNECTION_RESET: true,
-  TLS_TIMEOUT: true,
-  TLS_HANDSHAKE_TIMEOUT: true,
-  TLS_HANDSHAKE_FAILED: true,
-  UPSTREAM_TIMEOUT: true,
-  UPSTREAM_HEADERS_TIMEOUT: true,
-  UPSTREAM_UNREACHABLE: true
 };
 
 var DNS_ERROR_CODES = {
@@ -94,15 +73,6 @@ var TLS_ERROR_CODES = {
   ERR_TLS_PARSER_ARGUMENT: true
 };
 
-function classifyError(error, classifiedCode, socketCode) {
-  if (!error) return error;
-  error.legacyCode = error.legacyCode || error.code || classifiedCode;
-  error.classifiedCode = classifiedCode || error.classifiedCode || error.code;
-  error.socketCode = socketCode || null;
-  error.retryable = !error.noRetry && !!RETRYABLE_CODES[error.classifiedCode];
-  return error;
-}
-
 function timedError(code, message) {
   return classifyError(proxyError(504, code, message),
     LEGACY_CLASSIFICATION[code] || code);
@@ -110,15 +80,6 @@ function timedError(code, message) {
 
 function classifiedProxyError(status, legacyCode, message, classifiedCode, socketCode) {
   return classifyError(proxyError(status, legacyCode, message), classifiedCode, socketCode);
-}
-
-function retryCode(error) {
-  if (!error) return '';
-  return String(error.classifiedCode || error.legacyCode || error.code || '');
-}
-
-function shouldRetry(error) {
-  return !!error && !error.noRetry && !!RETRYABLE_CODES[retryCode(error)];
 }
 
 function mapRequestError(err, phase) {
@@ -670,12 +631,12 @@ async function openUpstream(rawUrl, options) {
       } catch (err) {
         if (err && err.attemptInfo) attempts.push(err.attemptInfo);
         lastError = err;
-        if (!shouldRetry(err) || (signal && signal.aborted)) { stop = true; break; }
+        if (!isRetryableError(err) || (signal && signal.aborted)) { stop = true; break; }
       }
     }
 
     if (stop || attemptCount >= maxConnectionAttempts ||
-        (lastError && !shouldRetry(lastError))) break;
+        (lastError && !isRetryableError(lastError))) break;
     if (reResolves >= dnsReResolveRetries) break;
 
     var refreshRemaining = deadlineMs - (Date.now() - deadlineStart);

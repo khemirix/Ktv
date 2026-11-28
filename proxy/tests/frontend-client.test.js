@@ -597,3 +597,105 @@ test('explicit SnapDeploy selection never tries Vercel', async () => {
     global.fetch = previousFetch;
   }
 });
+
+test('classified Vercel DNS_FAILURE falls back to SnapDeploy exactly once', async () => {
+  const client = loadClient({ KTV_SMART_PROXY_URL: PRIMARY, KTV_SMART_PROXY_FALLBACK: FALLBACK });
+  const previousFetch = global.fetch;
+  const calls = [];
+
+  global.fetch = async function (url) {
+    calls.push(url);
+    if (url.includes('/api/detect')) {
+      if (url.startsWith(PRIMARY)) {
+        return jsonResponse({
+          ok: false,
+          error: {
+            code: 'DNS_FAILURE',
+            classifiedCode: 'DNS_FAILURE',
+            legacyCode: 'DNS_FAILURE',
+            retryable: true,
+            noRetry: false,
+            message: 'The stream host could not be resolved.',
+            details: ['Tried 3 DNS lookup attempt(s).']
+          }
+        }, 502);
+      }
+      return jsonResponse(detectedBody(FALLBACK));
+    }
+    return streamResponse(200, 'video/mp2t');
+  };
+
+  try {
+    const result = await client.detect('http://example.test/live', {
+      baseUrl: PRIMARY,
+      fallbackBaseUrl: FALLBACK,
+      allowFallback: true,
+      retries: 0
+    });
+    assert.equal(result.baseUrl, FALLBACK);
+    assert.equal(result.failoverUsed, true);
+    assert.deepEqual(result.triedBases, [PRIMARY, FALLBACK]);
+    assert.ok(result.warnings.some(warning => /backup proxy/i.test(warning)));
+    assert.equal(calls.filter(url =>
+      url.startsWith(PRIMARY) && url.includes('/api/detect')).length, 1);
+    assert.equal(calls.filter(url =>
+      url.startsWith(FALLBACK) && url.includes('/api/detect')).length, 1,
+      'exactly one SnapDeploy detect attempt');
+    assert.equal(calls.filter(url => url.includes('/api/stream')).length, 1,
+      'only the successful fallback stream is verified');
+    assert.ok(calls.some(url => url.startsWith(FALLBACK) && url.includes('/api/stream')));
+  } finally {
+    global.fetch = previousFetch;
+  }
+});
+
+test('permanent frontend errors never fall back to SnapDeploy', async () => {
+  const cases = [
+    {
+      name: 'retryable:false',
+      error: {
+        code: 'DNS_FAILURE', classifiedCode: 'DNS_FAILURE',
+        status: 502, retryable: false
+      }
+    },
+    {
+      name: 'noRetry:true',
+      error: {
+        code: 'DNS_FAILURE', classifiedCode: 'DNS_FAILURE',
+        status: 502, retryable: true, noRetry: true
+      }
+    },
+    {
+      name: 'CLIENT_CLOSED',
+      error: { code: 'CLIENT_CLOSED', status: 499 }
+    }
+  ];
+
+  for (const item of cases) {
+    const client = loadClient({
+      KTV_SMART_PROXY_URL: PRIMARY,
+      KTV_SMART_PROXY_FALLBACK: FALLBACK
+    });
+    const previousFetch = global.fetch;
+    const calls = [];
+
+    global.fetch = async function (url) {
+      calls.push(url);
+      return jsonResponse({ ok: false, error: item.error }, item.error.status);
+    };
+
+    try {
+      await assert.rejects(client.detect('http://example.test/live', {
+        baseUrl: PRIMARY,
+        fallbackBaseUrl: FALLBACK,
+        allowFallback: true,
+        retries: 1
+      }));
+      assert.equal(calls.filter(url => url.includes('/api/detect')).length, 1, item.name);
+      assert.ok(calls.every(url => url.startsWith(PRIMARY)), item.name);
+      assert.equal(calls.some(url => url.includes('/api/stream')), false, item.name);
+    } finally {
+      global.fetch = previousFetch;
+    }
+  }
+});

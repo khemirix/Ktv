@@ -5,6 +5,9 @@ const assert = require('node:assert');
 const http = require('node:http');
 const { loadConfig } = require('../src/config');
 const { buildAttemptPlan } = require('../src/stream/upstream');
+const { validateUrl } = require('../src/security/validate-url');
+const { sendRouteError } = require('../src/middleware/response');
+const { proxyError } = require('../src/utils/errors');
 const { startProxy, startFallbackServers, apiUrl, json } = require('./helpers');
 
 function listen(server) {
@@ -28,6 +31,17 @@ function tsBytes() {
   var body = Buffer.alloc(400, 0x11);
   for (var i = 0; i < body.length; i += 188) body[i] = 0x47;
   return body;
+}
+
+function routeErrorBody(err) {
+  var captured = null;
+  sendRouteError({
+    headersSent: false,
+    statusCode: 0,
+    setHeader: function () {},
+    end: function (text) { captured = JSON.parse(text); }
+  }, err);
+  return captured.error;
 }
 
 async function startFlakyUpstream(failures) {
@@ -274,4 +288,114 @@ test('classified retry metadata is exposed safely in error responses', async () 
     await proxy.close();
     await pair.close();
   }
+});
+
+test('URL validation DNS_FAILURE is classified retryable end to end', async () => {
+  async function dnsFailureLookup() {
+    var err = new Error('getaddrinfo ENOTFOUND dns-failure.test');
+    err.code = 'ENOTFOUND';
+    throw err;
+  }
+
+  await assert.rejects(() => validateUrl('http://dns-failure.test/live', {
+    allowPrivate: false,
+    dnsLookup: dnsFailureLookup,
+    dnsRetries: 0
+  }), function (err) {
+    assert.equal(err.code, 'DNS_FAILURE');
+    assert.equal(err.classifiedCode, 'DNS_FAILURE');
+    assert.equal(err.legacyCode, 'DNS_FAILURE');
+    assert.equal(err.retryable, true);
+    assert.ok(!err.noRetry);
+    return true;
+  });
+
+  const proxy = await startProxy({
+    allowPrivate: false,
+    requestOptions: { dnsLookup: dnsFailureLookup, dnsRetries: 0 }
+  });
+  try {
+    const result = await json(apiUrl(proxy.base, '/api/detect',
+      'http://dns-failure.test/live'));
+    assert.equal(result.status, 502);
+    assert.equal(result.body.error.code, 'DNS_FAILURE');
+    assert.equal(result.body.error.classifiedCode, 'DNS_FAILURE');
+    assert.equal(result.body.error.legacyCode, 'DNS_FAILURE');
+    assert.equal(result.body.error.retryable, true);
+    assert.equal(result.body.error.noRetry, false);
+  } finally {
+    await proxy.close();
+  }
+});
+
+test('URL validation DNS_TIMEOUT is classified retryable end to end', async () => {
+  function hangingLookup() {
+    return new Promise(function () {});
+  }
+  const dnsOptions = {
+    allowPrivate: false,
+    dnsLookup: hangingLookup,
+    dnsTimeoutMs: 40,
+    dnsRetries: 0,
+    dnsRetryDelayMs: 0
+  };
+
+  await assert.rejects(() => validateUrl('http://dns-timeout.test/live', dnsOptions),
+    function (err) {
+      assert.equal(err.code, 'DNS_TIMEOUT');
+      assert.equal(err.classifiedCode, 'DNS_TIMEOUT');
+      assert.equal(err.legacyCode, 'DNS_TIMEOUT');
+      assert.equal(err.retryable, true);
+      assert.ok(!err.noRetry);
+      return true;
+    });
+
+  const proxy = await startProxy({
+    allowPrivate: false,
+    requestOptions: dnsOptions
+  });
+  try {
+    const result = await json(apiUrl(proxy.base, '/api/detect',
+      'http://dns-timeout.test/live'));
+    assert.equal(result.status, 504);
+    assert.equal(result.body.error.code, 'DNS_TIMEOUT');
+    assert.equal(result.body.error.classifiedCode, 'DNS_TIMEOUT');
+    assert.equal(result.body.error.legacyCode, 'DNS_TIMEOUT');
+    assert.equal(result.body.error.retryable, true);
+    assert.equal(result.body.error.noRetry, false);
+  } finally {
+    await proxy.close();
+  }
+});
+
+test('permanent URL validation errors stay non-retryable in responses', async () => {
+  const proxy = await startProxy({ allowPrivate: false });
+  try {
+    const cases = [
+      ['ftp://example.test/live', 400, 'INVALID_PROTOCOL'],
+      ['http://user:pass@example.test/live', 400, 'INVALID_URL'],
+      ['http://127.0.0.1:8080/live', 403, 'BLOCKED_ADDRESS']
+    ];
+    for (const [url, status, code] of cases) {
+      const result = await json(apiUrl(proxy.base, '/api/detect', url));
+      assert.equal(result.status, status, url);
+      assert.equal(result.body.error.code, code, url);
+      assert.equal(result.body.error.retryable, false, url);
+      assert.equal(result.body.error.noRetry, false, url);
+    }
+  } finally {
+    await proxy.close();
+  }
+});
+
+test('response normalization uses shared retry rules when metadata is omitted', () => {
+  const dns = routeErrorBody(proxyError(502, 'DNS_FAILURE', 'dns failed'));
+  assert.equal(dns.retryable, true);
+
+  const blocked = routeErrorBody(proxyError(403, 'BLOCKED_ADDRESS', 'blocked'));
+  assert.equal(blocked.retryable, false);
+
+  const explicit = proxyError(502, 'DNS_FAILURE', 'dns failed');
+  explicit.retryable = false;
+  assert.equal(routeErrorBody(explicit).retryable, false);
 });
