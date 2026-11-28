@@ -284,6 +284,8 @@ test('address attempts are bounded and fallback performs no extra DNS lookup', a
         throw new Error('unexpected DNS lookup during fallback');
       },
       maxAddressAttempts: 1,
+      sameIpRetries: 0,
+      dnsReResolveRetries: 0,
       connectTimeoutMs: 800,
       connectionDeadlineMs: 4000
     }

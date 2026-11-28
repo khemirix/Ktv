@@ -258,6 +258,198 @@ test('frontend client retries temporary upstream failures on the same proxy', as
   }
 });
 
+test('classifiedCode is preferred and noRetry blocks both retry and failover', async () => {
+  const client = loadClient({ KTV_SMART_PROXY_URL: PRIMARY, KTV_SMART_PROXY_FALLBACK: FALLBACK });
+  const previousFetch = global.fetch;
+  const calls = [];
+
+  global.fetch = async function (url) {
+    calls.push(url);
+    if (url.includes('/api/detect')) {
+      return jsonResponse({
+        ok: false,
+        error: {
+          code: 'UPSTREAM_UNREACHABLE',
+          classifiedCode: 'AUTH_FAILED',
+          legacyCode: 'UPSTREAM_UNREACHABLE',
+          status: 401,
+          retryable: true,
+          noRetry: true,
+          message: 'Permanent auth failure.'
+        }
+      }, 401);
+    }
+    throw new Error('stream verification must not start for a permanent error');
+  };
+
+  try {
+    await assert.rejects(client.detect('http://example.test/live', {
+      baseUrl: PRIMARY,
+      fallbackBaseUrl: FALLBACK,
+      allowFallback: true,
+      retries: 1
+    }), function (err) {
+      assert.equal(err.classifiedCode, 'AUTH_FAILED');
+      assert.equal(err.legacyCode, 'UPSTREAM_UNREACHABLE');
+      assert.equal(err.noRetry, true);
+      return true;
+    });
+    assert.equal(calls.filter(url => url.includes('/api/detect')).length, 1);
+    assert.ok(calls.every(url => url.startsWith(PRIMARY)), 'no fallback for noRetry errors');
+  } finally {
+    global.fetch = previousFetch;
+  }
+});
+
+test('explicit retryable:false overrides code- and status-based retry defaults', async () => {
+  const client = loadClient({ KTV_SMART_PROXY_URL: '' });
+  const previousFetch = global.fetch;
+  let detects = 0;
+
+  global.fetch = async function (url) {
+    if (url.includes('/api/detect')) {
+      detects += 1;
+      return jsonResponse({
+        ok: false,
+        error: { code: 'UPSTREAM_TIMEOUT', status: 504, retryable: false }
+      }, 504);
+    }
+    throw new Error('stream verification must not start');
+  };
+
+  try {
+    await assert.rejects(client.detect('http://example.test/live', {
+      baseUrl: 'https://proxy.example',
+      retries: 2
+    }), function (err) {
+      assert.equal(err.code, 'UPSTREAM_TIMEOUT');
+      assert.equal(err.retryable, false);
+      return true;
+    });
+    assert.equal(detects, 1);
+  } finally {
+    global.fetch = previousFetch;
+  }
+});
+
+test('explicit retryable:false prevents failover to the backup proxy', async () => {
+  const client = loadClient({ KTV_SMART_PROXY_URL: PRIMARY, KTV_SMART_PROXY_FALLBACK: FALLBACK });
+  const previousFetch = global.fetch;
+  const calls = [];
+
+  global.fetch = async function (url) {
+    calls.push(url);
+    if (url.includes('/api/detect')) {
+      return jsonResponse({
+        ok: false,
+        error: {
+          code: 'UPSTREAM_UNREACHABLE',
+          classifiedCode: 'TCP_CONNECT_FAILED',
+          status: 502,
+          retryable: false
+        }
+      }, 502);
+    }
+    throw new Error('stream verification must not start');
+  };
+
+  try {
+    await assert.rejects(client.detect('http://example.test/live', {
+      baseUrl: PRIMARY,
+      fallbackBaseUrl: FALLBACK,
+      allowFallback: true,
+      retries: 1
+    }), function (err) {
+      assert.equal(err.code, 'UPSTREAM_UNREACHABLE');
+      assert.equal(err.classifiedCode, 'TCP_CONNECT_FAILED');
+      assert.equal(err.retryable, false);
+      return true;
+    });
+    assert.equal(calls.filter(url => url.includes('/api/detect')).length, 1,
+      'no retry or failover after retryable:false');
+    assert.ok(calls.length > 0);
+    assert.ok(calls.every(url => url.startsWith(PRIMARY)),
+      'fallback proxy must never be contacted');
+  } finally {
+    global.fetch = previousFetch;
+  }
+});
+
+test('UPSTREAM_UNREACHABLE retries once on the same proxy then falls back once', async () => {
+  const client = loadClient({ KTV_SMART_PROXY_URL: PRIMARY, KTV_SMART_PROXY_FALLBACK: FALLBACK });
+  const previousFetch = global.fetch;
+  const calls = [];
+  let detects = 0;
+
+  global.fetch = async function (url) {
+    calls.push(url);
+    if (url.includes('/api/detect')) {
+      detects += 1;
+      if (detects <= 2) {
+        return jsonResponse({
+          ok: false,
+          error: {
+            code: 'UPSTREAM_UNREACHABLE',
+            classifiedCode: detects === 1 ? 'TCP_CONNECT_FAILED' : 'TCP_CONNECTION_RESET',
+            status: 502,
+            retryable: true
+          }
+        }, 502);
+      }
+      return jsonResponse(detectedBody(FALLBACK));
+    }
+    return streamResponse(200, 'video/mp2t');
+  };
+
+  try {
+    const result = await client.detect('http://example.test/live', {
+      baseUrl: PRIMARY,
+      fallbackBaseUrl: FALLBACK,
+      allowFallback: true,
+      retries: 1
+    });
+    assert.equal(detects, 3);
+    assert.equal(result.failoverUsed, true);
+    assert.equal(result.baseUrl, FALLBACK);
+    assert.equal(calls.filter(url => url.startsWith(FALLBACK)).length, 2,
+      'fallback is contacted only for detect + stream verification');
+  } finally {
+    global.fetch = previousFetch;
+  }
+});
+
+test('shared timeout budget stops retries and failover from restarting the clock', async () => {
+  const client = loadClient({ KTV_SMART_PROXY_URL: PRIMARY, KTV_SMART_PROXY_FALLBACK: FALLBACK });
+  const previousFetch = global.fetch;
+  const calls = [];
+
+  global.fetch = async function (url) {
+    calls.push(url);
+    return jsonResponse({
+      ok: false,
+      error: { code: 'UPSTREAM_UNREACHABLE', status: 502 }
+    }, 502);
+  };
+
+  try {
+    await assert.rejects(client.detect('http://example.test/live', {
+      baseUrl: PRIMARY,
+      fallbackBaseUrl: FALLBACK,
+      allowFallback: true,
+      retries: 2,
+      timeoutMs: 20
+    }), function (err) {
+      assert.equal(err.code, 'DETECTION_TIMEOUT');
+      assert.equal(err.noRetry, true);
+      return true;
+    });
+    assert.equal(calls.filter(url => url.includes('/api/detect')).length, 1);
+    assert.ok(calls.every(url => url.startsWith(PRIMARY)), 'deadline blocks fallback');
+  } finally {
+    global.fetch = previousFetch;
+  }
+});
+
 test('Vercel is tried first and SnapDeploy is not contacted on a valid stream', async () => {
   const client = loadClient({ KTV_SMART_PROXY_URL: PRIMARY, KTV_SMART_PROXY_FALLBACK: FALLBACK });
   const previousFetch = global.fetch;

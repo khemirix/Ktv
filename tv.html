@@ -232,6 +232,7 @@
   var activeDetectionController = null;
   var playerModal = null;
   var playGeneration = 0;
+  var pendingStart = null;
   var liveQualityMode = 'auto';
 
   function readLiveQuality() {
@@ -269,6 +270,18 @@
   function showStreamError(err) {
     setStatus('error');
     showLoader(true, (err && err.message) || 'Could not connect to this stream.');
+  }
+
+  function releasePendingStart(generation) {
+    if (!pendingStart) return;
+    if (typeof generation === 'number' && pendingStart.generation !== generation) return;
+    pendingStart = null;
+  }
+
+  function clearDetectionController(controller) {
+    if (controller && activeDetectionController === controller) {
+      activeDetectionController = null;
+    }
   }
 
   window.addEventListener('DOMContentLoaded', function() {
@@ -375,6 +388,7 @@
 
   function stopStream() {
     playGeneration += 1;
+    releasePendingStart();
     if (activeDetectionController) {
       try { activeDetectionController.abort(); } catch (e) {}
       activeDetectionController = null;
@@ -400,6 +414,8 @@
   // buffered window can never be replayed into the newly selected channel.
   function reconnectCurrentStream(reason, recoveryGeneration, playGen) {
     if (playGen !== playGeneration || !currentChannel || !currentDetected) return;
+    playGeneration += 1;
+    var generation = playGeneration;
     var video = document.getElementById('tvVideo');
     if (currentPlayer) {
       try { currentPlayer.destroy(); } catch (e) {}
@@ -415,14 +431,15 @@
     var state = { allowed: false, used: true, forceFallback: false };
     var via = String(currentDetected.via || '').toLowerCase();
     if (streamRequiresProxy(currentChannel) || /proxy/i.test(via)) {
-      playViaSmartProxy(currentChannel, playGen, video, [], state);
+      playViaSmartProxy(currentChannel, generation, video, [], state);
     } else {
-      detectDirectly(currentChannel, playGen, video, [], state);
+      detectDirectly(currentChannel, generation, video, [], state);
     }
   }
 
   function applyDetected(detected, generation, video, ch, state) {
     if (generation !== playGeneration) return;
+    releasePendingStart(generation);
     state = state || { allowed: false, used: false };
 
     (detected.warnings || []).forEach(function (warning) {
@@ -483,6 +500,12 @@
               detected.baseUrl === proxyBase()) {
             state.used = true;
             console.warn('[TV] Primary proxy playback failed; retrying via backup proxy.');
+            playGeneration += 1;
+            generation = playGeneration;
+            if (currentPlayer) {
+              try { currentPlayer.destroy(); } catch (e) {}
+              currentPlayer = null;
+            }
             setStatus('loading');
             showLoader(true, 'Primary proxy failed. Retrying via backup proxy...');
             playViaSmartProxy(ch, generation, video,
@@ -513,6 +536,7 @@
     var forceFallback = state.forceFallback === true;
     var base = forceFallback ? proxyFallback() : proxyBase();
     if (!base) {
+      releasePendingStart(generation);
       showStreamError(new Error(streamRequiresProxy(ch)
         ? 'This HTTP stream cannot be played from the HTTPS page. Smart Proxy is disabled.'
         : 'Smart Proxy is unavailable.'));
@@ -535,7 +559,7 @@
       signal: controller ? controller.signal : null
     }).then(function (detected) {
       if (generation !== playGeneration) return;
-      activeDetectionController = null;
+      clearDetectionController(controller);
       if (!detected || !detected.mediaUrl || !detected.engine ||
           detected.engine === 'unknown') {
         throw new Error((detected && detected.message) ||
@@ -546,7 +570,8 @@
       applyDetected(detected, generation, video, ch, state);
     }).catch(function (err) {
       if (generation !== playGeneration) return;
-      activeDetectionController = null;
+      clearDetectionController(controller);
+      releasePendingStart(generation);
       var message = (err && err.message) || 'unknown error';
       console.warn('[TV] Smart Proxy failed: ' + message);
       showStreamError(new Error(forceFallback ? 'Backup proxy failed. ' + message : message));
@@ -572,7 +597,7 @@
       signal: controller ? controller.signal : null
     }).then(function (detected) {
       if (generation !== playGeneration) return;
-      activeDetectionController = null;
+      clearDetectionController(controller);
       var playable = detected && detected.engine && detected.engine !== 'unknown' &&
         detected.mediaUrl && detected.format !== 'unsupported';
 
@@ -592,22 +617,27 @@
       applyDetected(detected, generation, video, ch, state);
     }).catch(function (err) {
       if (generation !== playGeneration) return;
-      activeDetectionController = null;
+      clearDetectionController(controller);
       if (proxyBase()) {
         var reason = (err && err.message) || 'Direct detection failed.';
         showLoader(true, reason + ' Trying Smart Proxy...');
         playViaSmartProxy(ch, generation, video, (warnings || []).concat([reason]), state);
         return;
       }
+      releasePendingStart(generation);
       showStreamError(err);
     });
   }
 
   function playChannel(ch) {
+    if (!ch || !ch.stream) return;
+    if (pendingStart && pendingStart.stream === ch.stream) return;
+    if (currentChannel && currentChannel.stream === ch.stream && currentPlayer) return;
     stopStream();
     var generation = playGeneration;
     var video = document.getElementById('tvVideo');
     ensureDetectionController();
+    pendingStart = { stream: ch.stream, generation: generation };
     var failoverState = {
       allowed: proxyFailoverAllowed(),
       used: false,

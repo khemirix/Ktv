@@ -25,6 +25,10 @@ function sendRouteError(res, err) {
       ok: false,
       error: {
         code: err.code,
+        classifiedCode: err.classifiedCode || err.code,
+        legacyCode: err.legacyCode || err.code,
+        retryable: err.retryable === true,
+        noRetry: err.noRetry === true,
         message: err.message,
         details: err.details || [],
         diagnostics: err.diagnostics || null

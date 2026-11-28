@@ -8,22 +8,45 @@
 
   var DEFAULT_TIMEOUT_MS = 30000;
   var STREAM_VERIFY_TIMEOUT_MS = 8000;
+
+  // Legacy codes are kept for older proxies; classifiedCode comes from the
+  // connection-phase-aware backend and is preferred when present.
   var RETRYABLE = {
     DNS_FAILURE: true,
     DNS_TIMEOUT: true,
+    DNS_LOOKUP_FAILED: true,
     CONNECT_TIMEOUT: true,
+    TCP_CONNECT_TIMEOUT: true,
+    TCP_CONNECT_FAILED: true,
+    TCP_CONNECTION_RESET: true,
     TLS_TIMEOUT: true,
+    TLS_HANDSHAKE_TIMEOUT: true,
+    TLS_HANDSHAKE_FAILED: true,
     UPSTREAM_TIMEOUT: true,
+    UPSTREAM_HEADERS_TIMEOUT: true,
+    UPSTREAM_UNREACHABLE: true,
     TOO_MANY_STREAMS: true,
     RATE_LIMITED: true,
     DETECTION_TIMEOUT: true
   };
+  var TRANSIENT_HTTP_STATUS = {
+    502: true,
+    503: true,
+    504: true
+  };
   var FAILOVER_CODES = {
     DNS_FAILURE: true,
     DNS_TIMEOUT: true,
+    DNS_LOOKUP_FAILED: true,
     CONNECT_TIMEOUT: true,
+    TCP_CONNECT_TIMEOUT: true,
+    TCP_CONNECT_FAILED: true,
+    TCP_CONNECTION_RESET: true,
     TLS_TIMEOUT: true,
+    TLS_HANDSHAKE_TIMEOUT: true,
+    TLS_HANDSHAKE_FAILED: true,
     UPSTREAM_TIMEOUT: true,
+    UPSTREAM_HEADERS_TIMEOUT: true,
     UPSTREAM_UNRECOVERABLE_EARLY_EOF: true,
     UPSTREAM_UNREACHABLE: true,
     TOO_MANY_STREAMS: true,
@@ -35,18 +58,33 @@
     STREAM_PROXY_FAILED: true,
     STREAM_PROXY_NETWORK: true
   };
-  var NON_FAILOVER_CODES = {
+  var NON_RETRYABLE_CODES = {
     BLOCKED_ADDRESS: true,
     INVALID_URL: true,
     INVALID_PROTOCOL: true,
+    INVALID_REDIRECT: true,
+    TOO_MANY_REDIRECTS: true,
+    UNSUPPORTED_FORMAT: true,
+    AUTH_FAILED: true,
+    UNAUTHORIZED: true,
+    FORBIDDEN: true,
+    INVALID_STREAM_PARAMETERS: true,
     CLIENT_CLOSED: true
   };
+  var NON_FAILOVER_CODES = Object.assign({}, NON_RETRYABLE_CODES);
   var FRIENDLY = {
     DNS_FAILURE: 'The stream host could not be resolved. The provider link may have expired.',
     DNS_TIMEOUT: 'The stream host lookup timed out. Please try again shortly.',
+    DNS_LOOKUP_FAILED: 'The stream host could not be resolved. The provider link may have expired.',
     CONNECT_TIMEOUT: 'The proxy could not connect to the stream host in time.',
+    TCP_CONNECT_TIMEOUT: 'The proxy could not connect to the stream host in time.',
+    TCP_CONNECT_FAILED: 'The proxy could not connect to the stream host.',
+    TCP_CONNECTION_RESET: 'The stream connection was reset. Reconnecting...',
     TLS_TIMEOUT: 'The secure connection to the stream host timed out.',
+    TLS_HANDSHAKE_TIMEOUT: 'The secure connection to the stream host timed out.',
+    TLS_HANDSHAKE_FAILED: 'The secure connection to the stream host failed.',
     UPSTREAM_TIMEOUT: 'The stream server did not respond in time.',
+    UPSTREAM_HEADERS_TIMEOUT: 'The stream server did not respond in time.',
     STREAM_IDLE_TIMEOUT: 'The stream stopped sending data.',
     UPSTREAM_UNREACHABLE: 'The proxy could not reach the stream server.',
     BLOCKED_ADDRESS: 'The proxy blocked this stream address for safety.',
@@ -102,10 +140,17 @@
     return !!normalizeBase(base || (global && global.KTV_SMART_PROXY_URL));
   }
 
+  // Prefer the backend's classifiedCode; older proxies only supply `code`.
+  function errorCode(err) {
+    if (!err) return '';
+    return String(err.classifiedCode || err.code || err.legacyCode || '');
+  }
+
   function friendlyMessage(err) {
     if (!err) return '';
-    if (err.code === 'UPSTREAM_HTTP_ERROR') return err.message || '';
-    var mapped = FRIENDLY[err.code];
+    var code = errorCode(err);
+    if (code === 'UPSTREAM_HTTP_ERROR') return err.message || '';
+    var mapped = FRIENDLY[code] || FRIENDLY[err.code] || FRIENDLY[err.legacyCode];
     if (!mapped) return err.message || '';
     if (err.details && err.details.length) {
       return mapped + ' (' + err.details.join(' ') + ')';
@@ -114,18 +159,36 @@
   }
 
   function isFailoverError(err) {
-    if (!err || err.code === 'CLIENT_CLOSED') return false;
+    if (!err) return false;
+    var code = errorCode(err);
+    if (code === 'CLIENT_CLOSED' || err.code === 'CLIENT_CLOSED' ||
+        err.legacyCode === 'CLIENT_CLOSED') return false;
+    if (err.noRetry === true) return false;
+    if (err.retryable === false) return false;
+    if (NON_FAILOVER_CODES[code] || NON_FAILOVER_CODES[err.code] ||
+        NON_FAILOVER_CODES[err.legacyCode]) return false;
     if (err.failover === true) return true;
-    if (NON_FAILOVER_CODES[err.code]) return false;
-    if (Number(err.status) >= 500) return true;
-    if (FAILOVER_CODES[err.code]) return true;
+    if (TRANSIENT_HTTP_STATUS[Number(err.status)] === true ||
+        Number(err.status) >= 500) return true;
+    if (FAILOVER_CODES[code] || FAILOVER_CODES[err.code] ||
+        FAILOVER_CODES[err.legacyCode]) return true;
     if (err.name === 'TypeError' || err.name === 'NetworkError') return true;
     return /fetch failed|failed to fetch|network|timeout|unavailable/i.test(err.message || '');
   }
 
   function isRetryableError(err) {
-    if (!err || err.code === 'CLIENT_CLOSED') return false;
-    return err.retryable === true || RETRYABLE[err.code] === true;
+    if (!err) return false;
+    var code = errorCode(err);
+    if (code === 'CLIENT_CLOSED' || err.code === 'CLIENT_CLOSED' ||
+        err.legacyCode === 'CLIENT_CLOSED') return false;
+    if (err.noRetry === true) return false;
+    if (NON_RETRYABLE_CODES[code] || NON_RETRYABLE_CODES[err.code] ||
+        NON_RETRYABLE_CODES[err.legacyCode]) return false;
+    if (err.retryable === false) return false;
+    if (TRANSIENT_HTTP_STATUS[Number(err.status)] === true) return true;
+    if (RETRYABLE[code] === true || RETRYABLE[err.code] === true ||
+        RETRYABLE[err.legacyCode] === true) return true;
+    return err.retryable === true;
   }
 
   function buildMessage(result) {
@@ -208,8 +271,16 @@
           var error = new Error((body.error && body.error.message) ||
             ('Smart Proxy detection failed (HTTP ' + response.status + ').'));
           error.code = code;
-          error.status = response.status;
+          error.status = (body.error && body.error.status) || response.status;
           error.details = (body.error && body.error.details) || [];
+          if (body.error && body.error.classifiedCode) {
+            error.classifiedCode = body.error.classifiedCode;
+          }
+          error.legacyCode = (body.error && body.error.legacyCode) || code;
+          if (typeof (body.error || {}).retryable === 'boolean') {
+            error.retryable = body.error.retryable;
+          }
+          if ((body.error || {}).noRetry === true) error.noRetry = true;
           throw error;
         }
         if (!body.playbackUrl || !body.format || !body.engine) {
@@ -380,19 +451,43 @@
     if (!bases.length || !url) return Promise.resolve(null);
     var index = 0;
     var earlierFailures = [];
+    var overallMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS;
+    var verifyMs = Number(options.streamVerifyTimeoutMs) || STREAM_VERIFY_TIMEOUT_MS;
+    var deadline = Date.now() + overallMs;
+
+    function remainingMs() {
+      return Math.max(0, deadline - Date.now());
+    }
+
+    function deadlineError() {
+      var error = new Error('The proxy did not respond in time.');
+      error.code = 'DETECTION_TIMEOUT';
+      error.noRetry = true;
+      return error;
+    }
 
     function attemptBase(base, retriesUsed) {
       var attemptOptions = {};
       Object.keys(options).forEach(function (key) { attemptOptions[key] = options[key]; });
       attemptOptions.baseUrl = base;
+      if (remainingMs() <= 0) throw deadlineError();
+      attemptOptions.timeoutMs = Math.max(1, Math.min(overallMs, remainingMs()));
 
       return requestOnce(url, attemptOptions)
-        .then(function (detected) { return verifyStream(detected, attemptOptions); })
+        .then(function (detected) {
+          if (remainingMs() <= 0) throw deadlineError();
+          attemptOptions.streamVerifyTimeoutMs = Math.max(1, Math.min(verifyMs, remainingMs()));
+          return verifyStream(detected, attemptOptions);
+        })
         .catch(function (err) {
+          if (options.signal && options.signal.aborted) throw err;
+          if (remainingMs() <= 0) throw deadlineError();
           var allowRetry = retriesUsed < (Math.max(0, Number(options.retries) || 0)) &&
-            isRetryableError(err) && !(options.signal && options.signal.aborted);
+            isRetryableError(err);
           if (allowRetry) {
-            return delay(350 * (retriesUsed + 1), options.signal)
+            var wait = Math.min(350 * (retriesUsed + 1), remainingMs());
+            if (wait >= remainingMs()) throw deadlineError();
+            return delay(wait, options.signal)
               .then(function () { return attemptBase(base, retriesUsed + 1); });
           }
           throw err;

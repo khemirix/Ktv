@@ -45,6 +45,13 @@ function loadConfig(env) {
     maxAddressAttempts: positiveInt(env, 'MAX_ADDRESS_ATTEMPTS', 4, 1, 16),
     connectionDeadlineMs: positiveInt(env, 'CONNECTION_DEADLINE_MS', 30000, 1000, 300000),
 
+    // Bounded retry knobs for flaky IPTV hosts. Every attempt still shares the
+    // single connectionDeadlineMs budget.
+    sameIpRetries: nonNegativeInt(env, 'SAME_IP_RETRIES', 2, 0, 4),
+    maxConnectionAttempts: positiveInt(env, 'MAX_CONNECTION_ATTEMPTS', 8, 1, 32),
+    retryBackoffMs: nonNegativeInt(env, 'RETRY_BACKOFF_MS', 500, 0, 5000),
+    dnsReResolveRetries: nonNegativeInt(env, 'DNS_RE_RESOLVE_RETRIES', 1, 0, 3),
+
     // A deliberately small, safe set of upstream request overrides.
     upstreamUserAgent: String(env.UPSTREAM_USER_AGENT || '').trim(),
     upstreamUserAgentProfile: String(env.UPSTREAM_USER_AGENT_PROFILE || 'default').toLowerCase(),
