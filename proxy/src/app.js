@@ -34,6 +34,7 @@ function createApp(overrides) {
     connectTimeoutMs: cfg.connectTimeoutMs,
     tlsTimeoutMs: cfg.tlsTimeoutMs,
     headersTimeoutMs: cfg.headersTimeoutMs,
+    detectMaxBytes: cfg.detectMaxBytes,
     idleTimeoutMs: cfg.idleTimeoutMs,
     maxAddressAttempts: cfg.maxAddressAttempts,
     connectionDeadlineMs: cfg.connectionDeadlineMs,

@@ -26,12 +26,18 @@
   var MAX_RECONNECT_DELAY_MS = 4000;
   var MAX_LIVE_RECONNECTS = 2;
   var LIVE_EDGE_LATENCY_SECONDS = 2;
+  var HLS_LEVEL_HISTORY_LIMIT = 100;
+  var HLS_GOOD_FRAGMENTS_REQUIRED = 4;
+  var HLS_SLOW_FRAGMENTS_REQUIRED = 2;
+  var MIN_HLS_MEASURED_FRAGMENT_SECONDS = 0.5;
+  var MIN_HLS_MEASURED_FRAGMENT_BYTES = 1024;
 
   var MPEGTS_OPTIONS = {
     enableWorker: true,
     enableStashBuffer: true,
     // mpegts.js waits for this much data before its first dispatch. 1 MB took
-    // many seconds on slow links; 128 KB is enough for a first keyframe.
+    // many seconds on slow links; 128 KB remains the safe default when no real
+    // detection timing is available. Detection timing can lower it below this.
     stashInitialSize: 128 * 1024,
     lazyLoad: false,
     autoCleanupSourceBuffer: true,
@@ -55,6 +61,17 @@
     maxBufferLength: 12,
     backBufferLength: 10,
     maxBufferHole: 0.5,
+    // A hard ceiling and byte budget stop a fast link from growing an old live
+    // window far past the short 12s target.
+    maxMaxBufferLength: 20,
+    maxBufferSize: 24 * 1024 * 1024,
+    // Unknown networks start from a conservative hls.js ABR estimate. In
+    // hls.js 1.5.7 these are EWMA half-lives: larger values average longer and
+    // react more slowly, so keep the default fast value of 3 rather than
+    // claiming 4 responds faster. Real fragment timings drive the cap below.
+    abrEwmaDefaultEstimate: 400000,
+    abrEwmaFastLive: 3,
+    abrEwmaSlowLive: 12,
     // -1 keeps hls.js automatic quality selection enabled for master playlists.
     startLevel: -1
   };
@@ -253,12 +270,6 @@
     return 'normal';
   }
 
-  function estimatedBandwidth() {
-    var downlink = Number(connectionOf() && connectionOf().downlink);
-    if (isFinite(downlink) && downlink > 0) return downlink * 1000 * 1000;
-    return 0;
-  }
-
   function targetInitialBuffer(quality) {
     var speed = networkClass();
     var target = speed === 'slow' ? 1 : speed === 'fast' ? 2 : 1.5;
@@ -319,6 +330,25 @@
     var quality = normalizeQuality(config.quality);
     var hlsLevels = [];
     var appliedQualityKey = '';
+    var sessionStartedAt = Date.now();
+    var firstDataAt = 0;
+    var firstFrameAt = 0;
+    var bufferAtStart = 0;
+    var rebufferCount = 0;
+    var rebufferStartedAt = 0;
+    var rebufferMs = 0;
+    var downloadedBytes = 0;
+    var lastDataAt = Date.now();
+    var lastPlaybackAt = Date.now();
+    var hlsThroughputBps = 0;
+    var hlsLoadStartedAt = 0;
+    var hlsLoadingFragKey = '';
+    var hlsSlowFragments = 0;
+    var hlsGoodFragments = 0;
+    var hlsCapIndex = -1;
+    var lastCapChangeAt = 0;
+    var hlsLevelSequence = [];
+    var hlsLevelEventsTotal = 0;
     var formatKind = text(config.format).toLowerCase();
     var isHls = engineKind === 'hls.js' || engineKind === 'native-hls' || formatKind === 'hls';
     var initialBufferSeconds = clampNumber(
@@ -327,9 +357,17 @@
       MIN_INITIAL_BUFFER_SECONDS,
       MAX_INITIAL_BUFFER_SECONDS
     );
+    function measuredStashInitialSize(fallback) {
+      var bytes = Number(config.detectedBytes) || 0;
+      var ms = Number(config.detectMs) || 0;
+      if (bytes <= 0 || ms <= 0) return fallback;
+      var bps = bytes * 8 * 1000 / ms;
+      return clampNumber(Math.round(bps * 1.5 / 8), 128 * 1024, 32 * 1024, 128 * 1024);
+    }
     var reconnectDelayMs = clampNumber(config.reconnectDelayMs, RECONNECT_DELAY_MS, 0, MAX_RECONNECT_DELAY_MS);
     var stallTimeoutMs = clampNumber(config.stallTimeoutMs, STALL_TIMEOUT_MS, 50, 60000);
     var watchdogIntervalMs = clampNumber(config.watchdogIntervalMs, WATCHDOG_INTERVAL_MS, 10, 10000);
+    var capCooldownMs = clampNumber(config.qualityCooldownMs, 5000, 100, 60000);
 
     function emit(name, a, b, c) {
       if (!alive || typeof handlers[name] !== 'function') return;
@@ -352,6 +390,17 @@
 
     function markProgress() {
       lastProgressAt = Date.now();
+    }
+
+    function markDataProgress(bytes) {
+      var now = Date.now();
+      lastDataAt = now;
+      if (!firstDataAt) firstDataAt = now;
+      if (bytes > 0) downloadedBytes += bytes;
+    }
+
+    function markPlaybackProgress() {
+      lastPlaybackAt = Date.now();
     }
 
     function addTimer(fn, delay) {
@@ -422,45 +471,150 @@
       if (target <= current + 0.5) return false;
       try { video.currentTime = target; } catch (e) { return false; }
       markProgress();
+      markPlaybackProgress();
       status(reason + ' Resuming near the live edge.');
       return true;
     }
 
+    function levelBitrate(level) {
+      // hls.js 1.5.7 Level objects expose bitrate, averageBitrate, maxBitrate,
+      // and realBitrate. Older stubs may use avgBitrate/peakBitrate. Never
+      // substitute one of these for a fragment's own made-up value.
+      return Number(level && (level.bitrate || level.averageBitrate ||
+        level.maxBitrate || level.realBitrate || level.avgBitrate ||
+        level.peakBitrate)) || 0;
+    }
+
+    function rankedLevels() {
+      return hlsLevels.map(function (level, index) {
+        return { index: index, bitrate: levelBitrate(level) };
+      }).filter(function (item) { return item.bitrate > 0; })
+        .sort(function (a, b) { return a.bitrate - b.bitrate; });
+    }
+
+    function fragmentBitrate(index) {
+      if (!isFinite(index) || index < 0) return 0;
+      return levelBitrate(hlsLevels[index]);
+    }
+
+    function isMainVideoFrag(frag) {
+      return !!(frag && typeof frag === 'object' && frag.type === 'main' &&
+        frag.sn !== 'initSegment' && !frag.initSegment && !frag.gap);
+    }
+
+    function hlsFragKey(frag) {
+      return isMainVideoFrag(frag)
+        ? [frag.type, frag.level, frag.sn, frag.cc].join(':')
+        : '';
+    }
+
+    function resetHlsLoad() {
+      hlsLoadStartedAt = 0;
+      hlsLoadingFragKey = '';
+    }
+
+    function recordHlsLevel(index) {
+      var value = Number(index);
+      if (!isFinite(value) || value < 0) return;
+      hlsLevelEventsTotal += 1;
+      hlsLevelSequence.push(value);
+      if (hlsLevelSequence.length > HLS_LEVEL_HISTORY_LIMIT) hlsLevelSequence.shift();
+    }
+
+    function hlsPayloadBytes(data) {
+      var payload = data && data.payload;
+      var bytes = payload && typeof payload.byteLength === 'number'
+        ? Number(payload.byteLength) : 0;
+      if (!bytes && data && data.frag && data.frag.stats) {
+        bytes = Number(data.frag.stats.loaded) || 0;
+      }
+      return isFinite(bytes) && bytes > 0 ? bytes : 0;
+    }
+
+    function setLevelCap(index) {
+      if (!engine || index === hlsCapIndex) return;
+      hlsCapIndex = index;
+      lastCapChangeAt = Date.now();
+      try { engine.autoLevelCapping = index >= 0 ? index : -1; } catch (e) {}
+    }
+
+    function rankOf(index, ranked) {
+      var rank = 0;
+      ranked.forEach(function (item, i) {
+        if (item.index === index) rank = i;
+      });
+      return rank;
+    }
+
+    function sustainableCap() {
+      var ranked = rankedLevels();
+      if (!ranked.length || !hlsThroughputBps) return -1;
+      var safety = quality === 'best' ? 0.85 : 0.65;
+      if (bufferedSeconds(video) < 2) safety *= 0.8;
+      var budget = hlsThroughputBps * safety;
+      var chosen = ranked[0].index;
+      ranked.forEach(function (item) {
+        if (item.bitrate <= budget) chosen = item.index;
+      });
+      return chosen;
+    }
+
+    function updateAdaptiveCap() {
+      if (!engine || !isHls || engineKind !== 'hls.js') return;
+      var ranked = rankedLevels();
+      if (!ranked.length) return;
+      if (quality === 'auto') return;
+      if (quality === 'data-saver') { setLevelCap(ranked[0].index); return; }
+
+      if (hlsSlowFragments >= HLS_SLOW_FRAGMENTS_REQUIRED) {
+        var drop = sustainableCap();
+        var currentRank = rankOf(hlsCapIndex, ranked);
+        // Evidence of insufficient throughput must actually lower the cap,
+        // even if an earlier fast fragment still inflates the EWMA.
+        if (rankOf(drop, ranked) >= currentRank) {
+          drop = ranked[Math.max(0, currentRank - 1)].index;
+        }
+        setLevelCap(drop >= 0 ? drop : ranked[0].index);
+        hlsSlowFragments = 0;
+        hlsGoodFragments = 0;
+        return;
+      }
+      if (hlsGoodFragments < HLS_GOOD_FRAGMENTS_REQUIRED ||
+          Date.now() - lastCapChangeAt < capCooldownMs) return;
+      var target = sustainableCap();
+      if (target < 0) return;
+      var currentUpRank = rankOf(hlsCapIndex, ranked);
+      var targetRank = rankOf(target, ranked);
+      if (targetRank > currentUpRank) {
+        setLevelCap(ranked[Math.min(currentUpRank + 1, ranked.length - 1)].index);
+      }
+      hlsGoodFragments = 0;
+    }
+
     function applyQuality(announce) {
       if (!engine || !isHls || engineKind !== 'hls.js') return;
-      var key = quality + ':' + hlsLevels.length + ':' + hlsLevels.map(function (level) {
-        return Number(level && (level.bitrate || level.avgBitrate || level.peakBitrate)) || 0;
+      var key = quality + ':' + hlsLevels.map(function (level) {
+        return levelBitrate(level);
       }).join(',');
       if (key === appliedQualityKey) return;
       appliedQualityKey = key;
 
-      var ranked = hlsLevels.map(function (level, index) {
-        return {
-          index: index,
-          bitrate: Number(level && (level.bitrate || level.avgBitrate || level.peakBitrate)) || 0
-        };
-      }).filter(function (item) { return item.bitrate > 0; })
-        .sort(function (a, b) { return a.bitrate - b.bitrate; });
-      if (!ranked.length) return;
-
-      var chosen = -1;
-      if (quality === 'data-saver') {
-        chosen = ranked[0].index;
-      } else if (quality === 'best') {
-        chosen = ranked[ranked.length - 1].index;
-      } else if (quality === 'balanced') {
-        var budget = estimatedBandwidth() * 0.6 || 1200000;
-        chosen = ranked[0].index;
-        ranked.forEach(function (item) {
-          if (item.bitrate <= budget) chosen = item.index;
-        });
+      var ranked = rankedLevels();
+      if (!ranked.length) {
+        setLevelCap(-1);
+        return;
+      }
+      if (quality === 'auto') {
+        setLevelCap(-1);
+        return;
       }
 
-      try {
-        engine.autoLevelCapping = chosen >= 0 ? chosen : -1;
-        engine.nextLevel = chosen;
-      } catch (e) {}
-      if (announce && quality !== 'auto') {
+      // Every manual mode starts at the lowest real bitrate. Unknown networks
+      // must not be asked to fetch a rendition they cannot sustain.
+      setLevelCap(ranked[0].index);
+      hlsGoodFragments = 0;
+      hlsSlowFragments = 0;
+      if (announce) {
         status('Live quality: ' + quality.replace('-', ' '));
       }
     }
@@ -488,12 +642,30 @@
       var now = Date.now();
       var time = Number(video && video.currentTime) || 0;
       var bufferEnd = bufferedEndOf(video);
-      if (time > lastTime + 0.05 || bufferEnd > lastBufferEnd + 0.05) markProgress();
+      var timeAdvanced = time > lastTime + 0.05;
+      var dataAdvanced = bufferEnd > lastBufferEnd + 0.05;
+
+      if (timeAdvanced) markPlaybackProgress();
+      if (dataAdvanced) markDataProgress(0);
+      if (timeAdvanced || dataAdvanced) markProgress();
       lastTime = time;
       lastBufferEnd = bufferEnd;
 
-      if (now - lastProgressAt < stallTimeoutMs) return;
-      if (isHls) seekLiveEdge('Live playback was behind the live edge.');
+      var playbackAge = now - lastPlaybackAt;
+      var dataAge = now - lastDataAt;
+      if (playbackAge < stallTimeoutMs) return;
+
+      // Buffered bytes are not proof of playable video. Only a frozen video
+      // clock plus a frozen data feed is a dead connection; data still arriving
+      // with a frozen clock gets one extra cycle before recovery.
+      if (dataAge >= stallTimeoutMs) {
+        if (isHls) seekLiveEdge('Live playback was behind the live edge.');
+        if (recoveryGeneration > 0 && fullReconnectPending) return;
+        lightweightRecover('Live playback stopped progressing.');
+        return;
+      }
+      if (playbackAge < stallTimeoutMs * 2) return;
+      if (bufferEnd - time > 0.5 && seekLiveEdge('Live playback was behind the live edge.')) return;
       if (recoveryGeneration > 0 && fullReconnectPending) return;
       lightweightRecover('Live playback stopped progressing.');
     }
@@ -509,7 +681,10 @@
       if (!force && readyStateOf(video) < 2 && bufferedSeconds(video) < initialBufferSeconds) return;
       playStarted = true;
       userPaused = false;
+      bufferAtStart = Math.max(0, bufferedEndOf(video) - (Number(video && video.currentTime) || 0));
       markProgress();
+      markDataProgress(0);
+      markPlaybackProgress();
       lastTime = Number(video && video.currentTime) || 0;
       lastBufferEnd = bufferedEndOf(video);
       clearReadyListeners();
@@ -596,6 +771,10 @@
           return;
         }
         markProgress();
+        markDataProgress(0);
+        markPlaybackProgress();
+        lastTime = Number(video && video.currentTime) || 0;
+        lastBufferEnd = bufferedEndOf(video);
       }, recoveryDelay(reconnects));
       return true;
     }
@@ -619,6 +798,10 @@
         initialArmed = false;
         initialCheck = null;
         armInitialStart();
+        markDataProgress(0);
+        markPlaybackProgress();
+        lastTime = Number(video && video.currentTime) || 0;
+        lastBufferEnd = bufferedEndOf(video);
       }, {
         onExhausted: onExhausted || function () {
           if (fatalWhenExhausted) fail(reason, true);
@@ -659,7 +842,13 @@
 
     onVideoEvent('playing', function () {
       userPaused = false;
+      if (!firstFrameAt) firstFrameAt = Date.now();
+      if (rebufferStartedAt) {
+        rebufferMs += Date.now() - rebufferStartedAt;
+        rebufferStartedAt = 0;
+      }
       markProgress();
+      markPlaybackProgress();
       emit('onPlaying', { engine: config.engine, format: config.format });
     }, true);
     onVideoEvent('play', function () { userPaused = false; markProgress(); }, true);
@@ -668,16 +857,35 @@
     }, true);
     onVideoEvent('timeupdate', function () {
       var time = Number(video && video.currentTime) || 0;
-      if (time > lastTime + 0.05) { markProgress(); lastTime = time; }
+      if (time > lastTime + 0.05) {
+        markProgress();
+        markPlaybackProgress();
+        lastTime = time;
+        if (rebufferStartedAt) {
+          rebufferMs += Date.now() - rebufferStartedAt;
+          rebufferStartedAt = 0;
+        }
+      }
     }, true);
     onVideoEvent('progress', function () {
       var end = bufferedEndOf(video);
-      if (end > lastBufferEnd + 0.05) { markProgress(); lastBufferEnd = end; }
+      if (end > lastBufferEnd + 0.05) {
+        markDataProgress(0);
+        lastBufferEnd = end;
+      }
     }, true);
     onVideoEvent('waiting', function () {
+      if (playStarted && !rebufferStartedAt) {
+        rebufferCount += 1;
+        rebufferStartedAt = Date.now();
+      }
       emit('onBuffering', 'Buffering...');
     }, true);
     onVideoEvent('stalled', function () {
+      if (playStarted && !rebufferStartedAt) {
+        rebufferCount += 1;
+        rebufferStartedAt = Date.now();
+      }
       emit('onBuffering', 'Network stalled; waiting for live data...');
     }, true);
     onVideoEvent('ended', function () {
@@ -698,7 +906,8 @@
         return;
       }
       var options = mergeOptions(HLS_OPTIONS, config.hlsOptions);
-      if (quality === 'data-saver') options.startLevel = 0;
+      // startLevel stays -1 in every mode. The measured controller applies an
+      // autoLevelCapping once real manifest bitrates are known.
       engine = new Hls(options);
       hlsLevels = [];
       appliedQualityKey = '';
@@ -719,17 +928,77 @@
           applyQuality(false);
         });
       }
+      if (events.FRAG_LOADING) {
+        engine.on(events.FRAG_LOADING, function (event, data) {
+          var frag = data && data.frag;
+          // hls.js also emits audio/subtitle and init-segment loads. Only the
+          // main video fragment may own the shared download timing state.
+          if (!isMainVideoFrag(frag) || (data && data.part)) return;
+          hlsLoadingFragKey = hlsFragKey(frag);
+          hlsLoadStartedAt = Date.now();
+        });
+      }
       if (events.FRAG_LOADED || events.BUFFER_APPENDED) {
         var onMedia = function () {
+          markDataProgress(0);
           markProgress();
           if (initialCheck) initialCheck();
         };
-        if (events.FRAG_LOADED) engine.on(events.FRAG_LOADED, onMedia);
+        if (events.FRAG_LOADED) {
+          engine.on(events.FRAG_LOADED, function (event, data) {
+            var frag = data && data.frag;
+            var bytes = hlsPayloadBytes(data);
+            var aborted = !!(frag && frag.stats && frag.stats.aborted);
+            markDataProgress(aborted ? 0 : bytes);
+            onMedia();
+
+            if (!isMainVideoFrag(frag) || (data && data.part)) return;
+            var key = hlsFragKey(frag);
+            var startedAt = hlsLoadStartedAt;
+            var matched = key && key === hlsLoadingFragKey;
+            resetHlsLoad();
+            if (!matched || aborted) return;
+
+            // hls.js 1.5.7 FRAG_LOADED has no frag.bitrate. The rendition
+            // bitrate comes from the manifest level; measured throughput comes
+            // from real payload bytes over real wall-clock time.
+            var elapsed = Date.now() - startedAt;
+            var duration = Number(frag && frag.duration);
+            if (!startedAt || !isFinite(elapsed) || elapsed < 1 ||
+                !isFinite(duration) || duration < MIN_HLS_MEASURED_FRAGMENT_SECONDS ||
+                bytes < MIN_HLS_MEASURED_FRAGMENT_BYTES) return;
+            var instantBps = bytes * 8 * 1000 / elapsed;
+            if (!isFinite(instantBps) || instantBps <= 0) return;
+            hlsThroughputBps = hlsThroughputBps
+              ? hlsThroughputBps * 0.7 + instantBps * 0.3
+              : instantBps;
+            recordHlsLevel(frag.level);
+
+            var bitrate = fragmentBitrate(frag.level);
+            if (!bitrate) return;
+            if (instantBps < bitrate * 0.8) {
+              hlsSlowFragments += 1;
+              hlsGoodFragments = 0;
+            } else if (instantBps > bitrate * 1.2) {
+              hlsGoodFragments += 1;
+              hlsSlowFragments = 0;
+            } else {
+              // A merely acceptable fragment is not evidence of headroom.
+              hlsGoodFragments = 0;
+              hlsSlowFragments = 0;
+            }
+            updateAdaptiveCap();
+          });
+        }
         if (events.BUFFER_APPENDED) engine.on(events.BUFFER_APPENDED, onMedia);
       }
       if (events.ERROR) {
         engine.on(events.ERROR, function (event, data) {
           var detail = text((data && (data.details || data.type)) || 'HLS error');
+          if (data && data.details === 'fragLoadError') {
+            resetHlsLoad();
+            hlsGoodFragments = 0;
+          }
           if (data && data.fatal) {
             var type = text(data.type);
             lastHlsErrorType = type;
@@ -762,6 +1031,7 @@
         return;
       }
       var options = mergeOptions(MPEGTS_OPTIONS, config.mpegtsOptions);
+      options.stashInitialSize = measuredStashInitialSize(options.stashInitialSize);
       engine = mpegts.createPlayer({
         type: 'mpegts',
         isLive: true,
@@ -856,6 +1126,13 @@
           video.removeEventListener(listeners[i].name, listeners[i].fn);
         }
         listeners = [];
+        hlsLevelSequence.length = 0;
+        hlsLevelEventsTotal = 0;
+        hlsLevels = [];
+        hlsThroughputBps = 0;
+        hlsGoodFragments = 0;
+        hlsSlowFragments = 0;
+        resetHlsLoad();
         if (engine && typeof engine.destroy === 'function') {
           try { engine.destroy(); } catch (e) {}
         }
@@ -868,7 +1145,37 @@
       },
       kind: function () { return engineKind || 'none'; },
       setQuality: function (mode) { return setQuality(mode); },
-      quality: function () { return quality; }
+      quality: function () { return quality; },
+      metrics: function () {
+        var now = Date.now();
+        var current = Number(video && video.currentTime) || 0;
+        var end = bufferedEndOf(video);
+        var seekableEnd = -1;
+        if (video && video.seekable && video.seekable.length > 0) {
+          try { seekableEnd = Number(video.seekable.end(video.seekable.length - 1)); } catch (e) {}
+        }
+        return {
+          firstDataMs: firstDataAt ? firstDataAt - sessionStartedAt : null,
+          firstFrameMs: firstFrameAt ? firstFrameAt - sessionStartedAt : null,
+          bufferAtStartSeconds: bufferAtStart,
+          playbackSeconds: current,
+          bufferedSeconds: Math.max(0, end - current),
+          rebufferCount: rebufferCount,
+          rebufferMs: rebufferMs,
+          downloadBytes: downloadedBytes,
+          throughputBps: hlsThroughputBps,
+          levelEventCount: hlsLevelEventsTotal,
+          levels: hlsLevelSequence.slice(),
+          availableVariantsKbps: rankedLevels().map(function (item) {
+            return Math.round(item.bitrate / 1000);
+          }),
+          liveLatencySeconds: isFinite(seekableEnd) && seekableEnd >= 0
+            ? Math.max(0, seekableEnd - current) : 0,
+          reconnects: reconnects,
+          dataAgeMs: now - lastDataAt,
+          playbackAgeMs: now - lastPlaybackAt
+        };
+      }
     };
   }
 
