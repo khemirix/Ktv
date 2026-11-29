@@ -8,6 +8,7 @@
 
   var DEFAULT_TIMEOUT_MS = 30000;
   var STREAM_VERIFY_TIMEOUT_MS = 8000;
+  var MAX_STREAM_ERROR_BYTES = 8192;
 
   // Legacy codes are kept for older proxies; classifiedCode comes from the
   // connection-phase-aware backend and is preferred when present.
@@ -33,6 +34,14 @@
     502: true,
     503: true,
     504: true
+  };
+  // A 401/403/409 is a stream or security decision, not proxy availability.
+  // Never retry or fail over on those statuses, even if a generic error body
+  // claims otherwise.
+  var TERMINAL_HTTP_STATUS = {
+    401: true,
+    403: true,
+    409: true
   };
   var FAILOVER_CODES = {
     DNS_FAILURE: true,
@@ -165,6 +174,7 @@
         err.legacyCode === 'CLIENT_CLOSED') return false;
     if (err.noRetry === true) return false;
     if (err.retryable === false) return false;
+    if (TERMINAL_HTTP_STATUS[Number(err.status)]) return false;
     if (NON_FAILOVER_CODES[code] || NON_FAILOVER_CODES[err.code] ||
         NON_FAILOVER_CODES[err.legacyCode]) return false;
     if (err.failover === true) return true;
@@ -185,6 +195,7 @@
     if (NON_RETRYABLE_CODES[code] || NON_RETRYABLE_CODES[err.code] ||
         NON_RETRYABLE_CODES[err.legacyCode]) return false;
     if (err.retryable === false) return false;
+    if (TERMINAL_HTTP_STATUS[Number(err.status)]) return false;
     if (TRANSIENT_HTTP_STATUS[Number(err.status)] === true) return true;
     if (RETRYABLE[code] === true || RETRYABLE[err.code] === true ||
         RETRYABLE[err.legacyCode] === true) return true;
@@ -243,6 +254,7 @@
       else if (external.addEventListener) external.addEventListener('abort', onExternal);
     }
 
+    var startedAt = Date.now();
     var init = { headers: { Accept: 'application/json' } };
     if (controller) init.signal = controller.signal;
     else if (external) init.signal = external;
@@ -296,6 +308,8 @@
           format: body.format,
           engine: body.engine,
           via: 'smart-proxy',
+          detectMs: Math.max(1, Date.now() - startedAt),
+          detectedBytes: Number(body.detectedBytes) || 0,
           message: buildMessage(body),
           warnings: body.diagnostics || [],
           raw: body
@@ -313,11 +327,140 @@
     });
   }
 
-  // Verify the real /api/stream endpoint with a minimal ranged GET before
-  // playback. HEAD is not equivalent to playback: many live IPTV upstreams
-  // reject HEAD while serving the same URL successfully over GET. A one-byte
-  // range check exercises the real GET path without buffering or consuming the
-  // media that LivePlayer will fetch separately.
+  // Keep copied diagnostics small and free of raw URLs or query credentials.
+  function safeDetail(value) {
+    var text = String(value === null || value === undefined ? '' : value).slice(0, 300);
+    return text
+      .replace(/[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s<>"')]+/g, '<url>')
+      .replace(/([?&])([^=\s&]+)=([^\s&]+)/g, '$1<redacted>');
+  }
+
+  function copyDetails(values) {
+    if (!Array.isArray(values)) return [];
+    return values.slice(0, 6).map(safeDetail).filter(Boolean);
+  }
+
+  function textFromChunks(chunks) {
+    if (typeof TextDecoder !== 'undefined') {
+      var decoder = new TextDecoder();
+      var text = '';
+      for (var i = 0; i < chunks.length; i += 1) {
+        text += typeof chunks[i] === 'string'
+          ? chunks[i] : decoder.decode(chunks[i], { stream: true });
+      }
+      return text + decoder.decode();
+    }
+    var plain = '';
+    for (var j = 0; j < chunks.length; j += 1) {
+      if (typeof chunks[j] === 'string') { plain += chunks[j]; continue; }
+      var chunk = chunks[j] || [];
+      for (var k = 0; k < chunk.length; k += 1) {
+        plain += String.fromCharCode(chunk[k]);
+      }
+    }
+    return plain;
+  }
+
+  // Reads only the small structured error body a proxy sends. Live media is
+  // never consumed here; the reader is cancelled as soon as the bounded prefix
+  // is available.
+  function readErrorSnippet(response) {
+    if (!response || !response.body || typeof response.body.getReader !== 'function') {
+      return Promise.resolve('');
+    }
+    var reader = response.body.getReader();
+    var chunks = [];
+    var total = 0;
+    var readCount = 0;
+    var cancelled = false;
+
+    function cancelReader() {
+      if (cancelled) return;
+      cancelled = true;
+      try {
+        var pending = reader.cancel();
+        if (pending && typeof pending.catch === 'function') pending.catch(function () {});
+      } catch (e) {}
+    }
+
+    function step() {
+      if (total >= MAX_STREAM_ERROR_BYTES || readCount >= 8) {
+        cancelReader();
+        return Promise.resolve(textFromChunks(chunks));
+      }
+      return reader.read().then(function (read) {
+        readCount += 1;
+        if (read.done || !read.value) {
+          cancelReader();
+          return textFromChunks(chunks);
+        }
+        var chunk = read.value;
+        if (typeof chunk !== 'string' && chunk.length > MAX_STREAM_ERROR_BYTES - total) {
+          chunk = chunk.subarray
+            ? chunk.subarray(0, MAX_STREAM_ERROR_BYTES - total) : chunk;
+        }
+        chunks.push(chunk);
+        total += typeof chunk === 'string' ? chunk.length : (chunk.length || 0);
+        return step();
+      }, function () {
+        cancelReader();
+        return textFromChunks(chunks);
+      });
+    }
+
+    return step();
+  }
+
+  function parseProxyError(snippet) {
+    var text = String(snippet || '').trim();
+    if (!text || text.charAt(0) !== '{') return null;
+    var body;
+    try { body = JSON.parse(text); } catch (e) { return null; }
+    var info = body && body.error;
+    if (!info || typeof info !== 'object' || !info.code) return null;
+    return info;
+  }
+
+  function structuredStreamError(info, response, status) {
+    var code = String(info.code || info.classifiedCode || 'UPSTREAM_HTTP_ERROR');
+    var error = new Error(safeDetail(info.message) || 'The proxy stream endpoint failed.');
+    error.code = code;
+    error.classifiedCode = String(info.classifiedCode || code);
+    if (info.legacyCode) error.legacyCode = String(info.legacyCode);
+    error.status = Number(info.status) || response.status || status || 500;
+    var details = copyDetails(info.details);
+    if (details.length) error.details = details;
+    if (Array.isArray(info.diagnostics)) error.diagnostics = copyDetails(info.diagnostics);
+    if (typeof info.retryable === 'boolean') error.retryable = info.retryable;
+    if (info.noRetry === true) error.noRetry = true;
+    return error;
+  }
+
+  // An unstructured response is classified conservatively: 4xx is a stream
+  // problem and never fails over; unstructured 5xx may be proxy unavailability
+  // and gets only the existing bounded failover attempt.
+  function genericStreamError(response, status, contentType, snippet) {
+    var structured = parseProxyError(snippet);
+    if (structured) return structuredStreamError(structured, response, status);
+
+    if (status >= 500) {
+      var error = new Error('The proxy stream endpoint returned HTTP ' + status + '.');
+      error.code = /text\/html/.test(contentType) ? 'PROXY_UNAVAILABLE' : 'STREAM_PROXY_FAILED';
+      error.status = status;
+      error.failover = true;
+      return error;
+    }
+    var httpError = new Error('The proxy stream endpoint returned HTTP ' + status + '.');
+    httpError.code = 'UPSTREAM_HTTP_ERROR';
+    httpError.status = status;
+    httpError.retryable = false;
+    return httpError;
+  }
+
+  // Verify the real /api/stream endpoint before playback. Detection has already
+  // read a bounded media prefix, so this is a header-level reachability check:
+  // it catches wake pages and proxy errors without waiting for a second live
+  // stream's first byte or consuming playback data.
   function verifyStream(result, options) {
     if (options.verifyStream === false || typeof fetch !== 'function') {
       return Promise.resolve(result);
@@ -365,63 +508,46 @@
       } catch (e) {}
     }
 
-    function streamError(message, status) {
-      var error = new Error(message);
-      error.code = 'STREAM_PROXY_FAILED';
-      error.status = status;
-      error.failover = true;
-      return error;
-    }
-
     return fetch(result.mediaUrl, init).then(function (response) {
       if (external && external.aborted) throw abortError();
+      var status = response.status || 0;
       var contentType = response.headers && typeof response.headers.get === 'function'
         ? String(response.headers.get('content-type') || '').toLowerCase() : '';
-      if (contentType.indexOf('text/html') !== -1) {
-        cancelBody(response);
-        cleanup();
-        throw streamError('The proxy returned a wake page instead of a stream.',
-          response.status || 503);
-      }
-      // 416 means this upstream does not honour the one-byte range. The
-      // endpoint is reachable and LivePlayer will use a normal unrestricted
-      // GET, so do not fail over on this response alone.
-      if (!response.ok && response.status !== 416) {
-        cancelBody(response);
-        cleanup();
-        throw streamError('The proxy stream endpoint returned HTTP ' + response.status + '.',
-          response.status);
+
+      if (!response.ok && status !== 416) {
+        return readErrorSnippet(response).then(function (snippet) {
+          cancelBody(response);
+          cleanup();
+          if (external && external.aborted) throw abortError();
+          throw genericStreamError(response, status, contentType, snippet);
+        }, function (err) {
+          cancelBody(response);
+          cleanup();
+          throw err;
+        });
       }
 
-      if (!response.body || typeof response.body.getReader !== 'function') {
+      if (status !== 416 && contentType.indexOf('text/html') !== -1) {
+        cancelBody(response);
         cleanup();
-        return result;
+        var wake = new Error('The proxy returned a wake page instead of a stream.');
+        wake.code = 'PROXY_UNAVAILABLE';
+        wake.status = status || 503;
+        wake.failover = true;
+        throw wake;
       }
 
-      var reader = response.body.getReader();
-      function releaseReader() {
-        try {
-          var pending = reader.cancel();
-          if (pending && typeof pending.catch === 'function') pending.catch(function () {});
-        } catch (e) {}
-      }
-      return reader.read().then(function (read) {
-        releaseReader();
-        cleanup();
-        if (external && external.aborted) throw abortError();
-        if (read.done && response.status !== 416) {
-          throw streamError('The proxy stream endpoint returned no media data.', response.status);
-        }
-        return result;
-      }, function (err) {
-        releaseReader();
-        cleanup();
-        throw err;
-      });
+      // A 416 only says this upstream will not honour the one-byte range; the
+      // endpoint is reachable and LivePlayer uses a normal GET afterwards.
+      cancelBody(response);
+      cleanup();
+      if (external && external.aborted) throw abortError();
+      return result;
     }).catch(function (err) {
       cleanup();
       if (external && external.aborted) throw abortError();
-      if (err && err.code === 'STREAM_PROXY_FAILED') throw err;
+      if (err && err.status && err.code) throw err;
+      if (err && err.code === 'CLIENT_CLOSED') throw err;
       if (timedOut) {
         var timeoutError = new Error('The proxy stream endpoint did not respond in time.');
         timeoutError.code = 'STREAM_PROXY_NETWORK';

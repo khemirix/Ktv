@@ -93,29 +93,80 @@ function liveStatus(format, playlist) {
   return null;
 }
 
+// Only a Range-specific rejection qualifies for the single normal-GET retry.
+// A bare 416 can mean an auth/security decision or a broken upstream, so it is
+// not enough by itself to reopen the connection.
+function rangeFallbackReason(response) {
+  if (!response || response.statusCode !== 416) return '';
+  var headers = response.headers || {};
+  var contentRange = String(headers['content-range'] || '').trim();
+  if (/^bytes\s+\*\/\d+$/i.test(contentRange)) return 'unsatisfiable Range';
+  var acceptRanges = String(headers['accept-ranges'] || '').trim().toLowerCase();
+  if (acceptRanges === 'none') return 'Range not supported';
+  return '';
+}
+
+function closeResponse(response) {
+  try {
+    if (response && typeof response.destroy === 'function' && !response.destroyed) {
+      response.destroy();
+    }
+  } catch (e) {}
+}
+
+function upstreamHttpError(status, opened, extra) {
+  var error = proxyError(status, 'UPSTREAM_HTTP_ERROR',
+    'The upstream stream returned HTTP ' + status + '.');
+  var diagnostics = (opened && Array.isArray(opened.diagnostics))
+    ? opened.diagnostics.slice() : [];
+  if (extra) diagnostics.push(extra);
+  if (diagnostics.length) error.diagnostics = diagnostics;
+  return error;
+}
+
 async function detectStream(rawUrl, options) {
   options = options || {};
   var maxBytes = options.detectMaxBytes || config.detectMaxBytes;
-  var headers = upstreamRequestHeaders({}, Object.assign({}, config, options));
-  headers.Range = 'bytes=0-' + (maxBytes - 1);
-  Object.assign(headers, options.headers || {});
+  var baseHeaders = upstreamRequestHeaders({}, Object.assign({}, config, options));
+  Object.assign(baseHeaders, options.headers || {});
 
+  var rangedHeaders = Object.assign({}, baseHeaders, {
+    Range: 'bytes=0-' + (maxBytes - 1)
+  });
   var opened = await openUpstream(rawUrl, Object.assign({}, options, {
     method: 'GET',
-    headers: headers
+    headers: rangedHeaders
   }));
+  var fallbackReason = '';
 
   try {
+    fallbackReason = rangeFallbackReason(opened.response);
+    if (fallbackReason) {
+      // Destroy the ranged response before opening the replacement so only one
+      // upstream connection can remain open at a time.
+      closeResponse(opened.response);
+      opened = null;
+      var normalHeaders = Object.assign({}, baseHeaders);
+      delete normalHeaders.Range;
+      opened = await openUpstream(rawUrl, Object.assign({}, options, {
+        method: 'GET',
+        headers: normalHeaders
+      }));
+    }
+
+    var upstreamStatus = opened.response.statusCode || 0;
+    if (upstreamStatus >= 400) {
+      throw upstreamHttpError(upstreamStatus, opened,
+        fallbackReason
+          ? 'Range was rejected (' + fallbackReason + '); a normal GET also failed.'
+          : '');
+    }
+
     var collected = await collectUpTo(
       opened.response,
       maxBytes,
       opened.idleGuard && opened.idleGuard.touch
     );
-    var upstreamStatus = opened.response.statusCode || 0;
-    if (upstreamStatus >= 400) {
-      throw proxyError(upstreamStatus, 'UPSTREAM_HTTP_ERROR',
-        'The upstream stream returned HTTP ' + upstreamStatus + '.');
-    }
     var contentType = opened.response.headers['content-type'] || '';
     var sniffed = sniff.classifyBytes(collected.bytes);
     var playlist = sniffed === 'hls'
@@ -135,6 +186,11 @@ async function detectStream(rawUrl, options) {
     var mimeType = sniff.mimeOf(contentType) ||
       (format === 'unknown' || format === 'unsupported'
         ? 'application/octet-stream' : sniff.expectedMime(format));
+    var diagnostics = resolved.diagnostics.concat(opened.diagnostics || []);
+    if (fallbackReason) {
+      diagnostics.push('Range was rejected (' + fallbackReason +
+        '); detection used a normal GET.');
+    }
 
     return {
       ok: true,
@@ -145,15 +201,15 @@ async function detectStream(rawUrl, options) {
       proxyStreamingSupported: ['hls', 'mpegts', 'mp4', 'webm', 'ogg'].indexOf(format) !== -1,
       confidence: resolved.confidence,
       reason: resolved.reason,
-      diagnostics: resolved.diagnostics.concat(opened.diagnostics || []),
+      diagnostics: diagnostics,
       connection: opened.connection || null,
       status: upstreamStatus,
-      rangeSupported: rangeSupported,
+      rangeSupported: fallbackReason ? false : rangeSupported,
       playlist: playlist,
       detectedBytes: collected.total
     };
   } finally {
-    try { opened.response.destroy(); } catch (e) {}
+    closeResponse(opened && opened.response);
   }
 }
 

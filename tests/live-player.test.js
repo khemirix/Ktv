@@ -79,6 +79,7 @@ function hlsStub() {
   Hls.Events = {
     MANIFEST_PARSED: 'manifest',
     LEVELS_UPDATED: 'levels',
+    FRAG_LOADING: 'fragmentLoading',
     FRAG_LOADED: 'fragment',
     BUFFER_APPENDED: 'appended',
     ERROR: 'error'
@@ -147,6 +148,73 @@ function has(calls, name, fragment) {
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+function withFakeClock(fn) {
+  const original = Date.now;
+  let now = 1000000;
+  const clock = {
+    now() { return now; },
+    advance(ms) { now += ms; }
+  };
+  Date.now = () => now;
+  try { return fn(clock); } finally { Date.now = original; }
+}
+
+function hlsLevelsFor(bitrates) {
+  return bitrates.map((bitrate, index) => ({
+    index,
+    bitrate,
+    averageBitrate: bitrate,
+    maxBitrate: bitrate,
+    name: 'real-' + index,
+    uri: 'real-' + index + '.m3u8'
+  }));
+}
+
+// Shaped like hls.js 1.5.7 FragLoadedData: frag.level indexes the manifest,
+// payload is the real ArrayBuffer, and there is deliberately no frag.bitrate.
+function hlsFragData(options) {
+  const o = options || {};
+  const frag = {
+    type: o.type || 'main',
+    level: o.level === undefined ? 0 : o.level,
+    sn: o.sn === undefined ? 0 : o.sn,
+    cc: o.cc === undefined ? 0 : o.cc,
+    duration: o.duration === undefined ? 2 : o.duration,
+    bitrateTest: false,
+    initSegment: o.type === 'init' ? { type: 'main' } : null,
+    gap: false,
+    stats: { aborted: !!o.aborted, loaded: o.bytes || 0, retry: 0 }
+  };
+  return {
+    frag,
+    part: null,
+    payload: o.noPayload ? undefined : new ArrayBuffer(Math.max(0, o.bytes || 0)),
+    networkDetails: null
+  };
+}
+
+function feedHlsFragment(hls, clock, options) {
+  const o = options || {};
+  const data = hlsFragData(o);
+  hls.emit('fragmentLoading', 'fragmentLoading', {
+    frag: data.frag, part: null, targetBufferTime: null
+  });
+  if (clock && o.elapsedMs) clock.advance(o.elapsedMs);
+  hls.emit('fragment', 'fragment', data);
+  return data;
+}
+
+function freshHlsPlay(options) {
+  const video = videoStub();
+  const hls = hlsStub();
+  const handlers = handlersStub();
+  const instance = LivePlayer.play(Object.assign({
+    video, Hls: hls.Hls, engine: 'hls.js', format: 'hls',
+    url: 'http://example.test/hls.m3u8', handlers
+  }, options || {}));
+  return { video, hls, handlers, instance };
+}
+
 function withNavigatorConnection(connection, fn) {
   const saved = Object.prototype.hasOwnProperty.call(global, 'navigator')
     ? global.navigator
@@ -201,6 +269,10 @@ async function run() {
       'HLS keeps a short live window instead of replaying 30s fragments');
     ok(o.maxBufferHole === 0.5, 'HLS can bridge small buffer holes');
     ok(o.startLevel === -1, 'HLS automatic quality selection is preserved');
+    ok(o.maxMaxBufferLength === 20 && o.maxBufferSize === 24 * 1024 * 1024,
+      'HLS forward buffer has a hard ceiling and byte budget');
+    ok(o.abrEwmaDefaultEstimate === 400000 && o.abrEwmaFastLive === 3 && o.abrEwmaSlowLive === 12,
+      'HLS ABR uses the real fast half-life default and a conservative slow half-life');
 
     hls.emit('manifest', 'manifest', { levels: [
       { bitrate: 400000 }, { bitrate: 1200000 }, { bitrate: 3000000 }
@@ -235,7 +307,7 @@ async function run() {
 
     const o = ts.calls.created.options;
     ok(o.enableWorker === true && o.lazyLoad === false, 'MPEG-TS worker and continuous load are kept');
-    ok(o.stashInitialSize === 128 * 1024, 'MPEG-TS initial stash is reduced to 128 KB');
+    ok(o.stashInitialSize === 128 * 1024, 'MPEG-TS keeps the conservative stash default without detection timing');
     ok(o.autoCleanupSourceBuffer === true, 'MPEG-TS source buffer cleanup stays enabled');
     ok(o.liveBufferLatencyChasing === true, 'MPEG-TS live latency chasing is enabled');
     ok(o.liveBufferLatencyMaxLatency === 10, 'MPEG-TS live latency cap is 10 seconds');
@@ -558,17 +630,17 @@ async function run() {
       url: 'http://example.test/quality.m3u8', handlers: handlersStub(),
       quality: 'data-saver'
     });
-    ok(hls.calls.options.startLevel === 0, 'data saver starts on the lowest variant');
+    ok(hls.calls.options.startLevel === -1, 'data saver keeps automatic startup before the manifest');
     hls.emit('manifest', 'manifest', { levels: [
       { bitrate: 400000 }, { bitrate: 1200000 }, { bitrate: 3000000 }
     ] });
     ok(hls.calls.lastEngine.autoLevelCapping === 0, 'data saver caps to the lowest variant');
-    ok(hls.calls.lastEngine.nextLevel === 0, 'data saver selects the lowest real level');
     ok(instance.setQuality('best') === 'best', 'quality mode can be changed while playing');
-    ok(hls.calls.lastEngine.nextLevel === 2, 'best selects the highest real variant');
-    ok(hls.calls.lastEngine.autoLevelCapping === 2, 'best caps to the highest real variant');
+    ok(hls.calls.lastEngine.autoLevelCapping === 0,
+      'best still starts conservatively before throughput measurements');
     instance.setQuality('balanced');
-    ok(hls.calls.lastEngine.nextLevel === 1, 'balanced selects a real mid-range variant');
+    ok(hls.calls.lastEngine.autoLevelCapping === 0,
+      'balanced starts at the lowest real variant until measurements justify more');
     instance.destroy();
   }
 
@@ -639,6 +711,30 @@ async function run() {
     instance.destroy();
   }
 
+  // 16b. Buffered bytes alone are not live playback progress.
+  {
+    const video = videoStub();
+    const ts = mpegtsStub();
+    const instance = LivePlayer.play({
+      video, mpegts: ts.mpegts, engine: 'mpegts.js', format: 'mpegts',
+      url: 'http://example.test/frozen-clock.ts', handlers: handlersStub(),
+      watchdogIntervalMs: 20, stallTimeoutMs: 60, reconnectDelayMs: 1
+    });
+    let end = 2;
+    video.setBuffered([[0, end]]);
+    video.emit('play');
+    const timer = setInterval(() => {
+      end += 0.5;
+      video.setBuffered([[0, end]]);
+      video.emit('progress');
+    }, 25);
+    await wait(200);
+    clearInterval(timer);
+    ok(ts.calls.unloadCalls >= 1 && ts.calls.loadCalls >= 2,
+      'a frozen video clock recovers even while bufferedEnd keeps growing');
+    instance.destroy();
+  }
+
   // 17. A channel switch cancels a pending reconnect from the old channel.
   {
     const video = videoStub();
@@ -663,6 +759,264 @@ async function run() {
     instance.destroy();
     await wait(500);
     ok(reconnects.length === 0, 'destroying the old channel cancels its pending reconnect');
+  }
+
+  // 15. Detection timing adapts the MPEG-TS stash without removing buffering.
+  {
+    const video = videoStub();
+    const ts = mpegtsStub();
+    LivePlayer.play({
+      video, mpegts: ts.mpegts, engine: 'mpegts.js', format: 'mpegts',
+      url: 'http://example.test/live/adaptive', handlers: handlersStub(),
+      detectMs: 1000, detectedBytes: 32000
+    });
+    ok(ts.calls.created.options.stashInitialSize === 48000,
+      'measured 256 Kbps detection lowers the stash to 1.5s of data');
+  }
+
+  {
+    const video = videoStub();
+    const ts = mpegtsStub();
+    LivePlayer.play({
+      video, mpegts: ts.mpegts, engine: 'mpegts.js', format: 'mpegts',
+      url: 'http://example.test/live/adaptive-fast', handlers: handlersStub(),
+      detectMs: 1000, detectedBytes: 256000
+    });
+    ok(ts.calls.created.options.stashInitialSize === 128 * 1024,
+      'fast detection never raises the stash above the conservative default');
+  }
+
+  // 18. hls.js 1.5.7 payloads use manifest level bitrates for real escalation.
+  // No event carries a fabricated frag.bitrate; there is no nextLevel workaround.
+  withFakeClock(function (clock) {
+    for (const mode of ['balanced', 'best']) {
+      const { hls, instance } = freshHlsPlay({ quality: mode, qualityCooldownMs: 100 });
+      const levels = hlsLevelsFor([300000, 600000, 1200000, 2500000]);
+      hls.emit('manifest', 'manifest', { levels });
+      ok(hls.calls.lastEngine.autoLevelCapping === 0,
+        mode + ' starts at the lowest real rendition');
+
+      for (let i = 0; i < 4; i += 1) {
+        feedHlsFragment(hls, clock, { level: 0, sn: i, bytes: 100000, elapsedMs: 100 });
+      }
+      ok(hls.calls.lastEngine.autoLevelCapping === 1,
+        mode + ' rises one real rendition after sustained good fragments');
+
+      for (let i = 4; i < 8; i += 1) {
+        feedHlsFragment(hls, clock, { level: 1, sn: i, bytes: 100000, elapsedMs: 100 });
+      }
+      ok(hls.calls.lastEngine.autoLevelCapping === 2,
+        mode + ' can continue rising gradually through real renditions');
+      const metrics = instance.metrics();
+      ok(metrics.levelEventCount === 8 && metrics.levels.length === 8,
+        mode + ' records the real main-video level sequence');
+      const engine = hls.calls.lastEngine;
+      ok(!Object.prototype.hasOwnProperty.call(engine, 'nextLevel') &&
+         !Object.prototype.hasOwnProperty.call(engine, 'currentLevel') &&
+         !Object.prototype.hasOwnProperty.call(engine, 'manualLevel'),
+        mode + ' changes quality only through autoLevelCapping');
+      instance.destroy();
+    }
+  });
+
+  // 19. Auto remains native hls.js ABR; measurement never takes over.
+  withFakeClock(function (clock) {
+    const { hls, instance } = freshHlsPlay({ quality: 'auto', qualityCooldownMs: 100 });
+    hls.emit('manifest', 'manifest', { levels: hlsLevelsFor([300000, 600000]) });
+    for (let i = 0; i < 5; i += 1) {
+      feedHlsFragment(hls, clock, { level: 0, sn: i, bytes: 100000, elapsedMs: 100 });
+    }
+    const autoCap = hls.calls.lastEngine.autoLevelCapping;
+    ok(autoCap === undefined || autoCap === -1,
+      'Auto leaves all quality selection to native hls.js ABR');
+    ok(instance.metrics().throughputBps > 0,
+      'Auto still measures real fragments for observability');
+    instance.destroy();
+  });
+
+  // 20. Data Saver stays capped even when fragments are fast.
+  withFakeClock(function (clock) {
+    const { hls, instance } = freshHlsPlay({ quality: 'data-saver', qualityCooldownMs: 100 });
+    hls.emit('manifest', 'manifest', { levels: hlsLevelsFor([300000, 600000, 1200000]) });
+    for (let i = 0; i < 6; i += 1) {
+      feedHlsFragment(hls, clock, { level: 0, sn: i, bytes: 100000, elapsedMs: 100 });
+    }
+    ok(hls.calls.lastEngine.autoLevelCapping === 0,
+      'Data Saver never leaves the lowest real rendition');
+    instance.destroy();
+  });
+
+  // 21. Sustained slow fragments lower the cap promptly.
+  withFakeClock(function (clock) {
+    const { hls, instance } = freshHlsPlay({ quality: 'balanced', qualityCooldownMs: 100 });
+    hls.emit('manifest', 'manifest', { levels: hlsLevelsFor([300000, 600000, 1200000]) });
+    for (let i = 0; i < 4; i += 1) {
+      feedHlsFragment(hls, clock, { level: 0, sn: i, bytes: 100000, elapsedMs: 100 });
+    }
+    ok(hls.calls.lastEngine.autoLevelCapping === 1, 'cap was raised before the slowdown');
+    for (let i = 4; i < 6; i += 1) {
+      feedHlsFragment(hls, clock, { level: 1, sn: i, bytes: 20000, elapsedMs: 500 });
+    }
+    ok(hls.calls.lastEngine.autoLevelCapping === 0,
+      'two slow main-video fragments lower the cap again');
+    ok(instance.metrics().levelEventCount === 6, 'slow fragments still count as real events');
+    instance.destroy();
+  });
+
+  // 22. Tiny, invalid-timing, and failed fragments cannot fake high throughput.
+  withFakeClock(function (clock) {
+    const { hls, instance } = freshHlsPlay({ quality: 'balanced', qualityCooldownMs: 100 });
+    hls.emit('manifest', 'manifest', { levels: hlsLevelsFor([300000, 600000]) });
+    for (let i = 0; i < 5; i += 1) {
+      feedHlsFragment(hls, clock, { level: 0, sn: i, bytes: 200, duration: 0.1, elapsedMs: 1 });
+      feedHlsFragment(hls, clock, { level: 0, sn: 100 + i, bytes: 2000, duration: 0.1, elapsedMs: 1 });
+    }
+    hls.emit('fragment', 'fragment', hlsFragData({ bytes: 100000, elapsedMs: 100 }));
+    hls.emit('fragmentLoading', 'fragmentLoading', {
+      frag: hlsFragData({ bytes: 100000 }).frag, part: null, targetBufferTime: null
+    });
+    hls.emit('error', 'error', { fatal: false, details: 'fragLoadError', type: 'networkError' });
+    feedHlsFragment(hls, clock, { level: 0, sn: 300, bytes: 100000, aborted: true, elapsedMs: 100 });
+
+    const metrics = instance.metrics();
+    ok(metrics.throughputBps === 0, 'tiny, untimed, and failed fragments do not set throughput');
+    ok(metrics.levelEventCount === 0, 'invalid fragments are not recorded as quality evidence');
+    ok(hls.calls.lastEngine.autoLevelCapping === 0, 'invalid fragments never raise the cap');
+    instance.destroy();
+  });
+
+  // 23. Alternate audio/subtitle events cannot overwrite video measurements.
+  withFakeClock(function (clock) {
+    const { hls, instance } = freshHlsPlay({ quality: 'balanced', qualityCooldownMs: 100 });
+    hls.emit('manifest', 'manifest', {
+      levels: hlsLevelsFor([300000, 600000, 1200000, 2500000])
+    });
+    for (let i = 0; i < 4; i += 1) {
+      feedHlsFragment(hls, clock, { level: 0, sn: i, bytes: 100000, elapsedMs: 100 });
+    }
+    const before = instance.metrics();
+    for (let i = 0; i < 6; i += 1) {
+      feedHlsFragment(hls, clock, {
+        type: i % 2 ? 'audio' : 'subtitle', level: 3, sn: 100 + i,
+        bytes: 1000000, elapsedMs: 1
+      });
+    }
+    const after = instance.metrics();
+    ok(after.throughputBps === before.throughputBps,
+      'audio/subtitle payloads do not change video throughput');
+    ok(after.levelEventCount === before.levelEventCount,
+      'audio/subtitle fragments do not enter the video level history');
+    ok(hls.calls.lastEngine.autoLevelCapping === 1,
+      'audio/subtitle events do not move the video quality cap');
+
+    const main = hlsFragData({ level: 1, sn: 50, bytes: 100000 });
+    hls.emit('fragmentLoading', 'fragmentLoading', {
+      frag: main.frag, part: null, targetBufferTime: null
+    });
+    hls.emit('fragmentLoading', 'fragmentLoading', {
+      frag: hlsFragData({ type: 'audio', level: 3, sn: 99, bytes: 999999 }).frag,
+      part: null, targetBufferTime: null
+    });
+    clock.advance(100);
+    hls.emit('fragment', 'fragment', main);
+    ok(instance.metrics().levelEventCount === before.levelEventCount + 1,
+      'an audio load event does not overwrite the main fragment timer');
+    instance.destroy();
+  });
+
+  // 24. Level history is bounded, counters stay total, and metrics are isolated.
+  withFakeClock(function (clock) {
+    const { hls, video, instance } = freshHlsPlay({
+      quality: 'balanced', qualityCooldownMs: 100
+    });
+    const levels = hlsLevelsFor([300000, 600000, 1200000, 2500000]);
+    hls.emit('manifest', 'manifest', { levels });
+    for (let i = 0; i < 125; i += 1) {
+      feedHlsFragment(hls, clock, {
+        level: i % levels.length, sn: i, bytes: 100000, elapsedMs: 100
+      });
+    }
+    const metrics = instance.metrics();
+    ok(metrics.levelEventCount === 125, 'all 125 level events remain counted');
+    ok(metrics.levels.length === 100, 'level history is capped at 100 entries');
+    ok(metrics.levels[0] === 25 % levels.length, 'only the oldest history entries are discarded');
+    metrics.levels[0] = 999;
+    metrics.levels.push(999);
+    metrics.availableVariantsKbps.push(999);
+    const again = instance.metrics();
+    ok(again.levels.length === 100 && again.levels[0] === 25 % levels.length &&
+       again.availableVariantsKbps.indexOf(999) === -1,
+      'returned metrics cannot mutate internal level state');
+    ok(video.listenerCount() > 0, 'listeners are registered before destroy');
+    instance.destroy();
+    ok(video.listenerCount() === 0, 'destroy removes all playback listeners');
+    const cleared = instance.metrics();
+    ok(cleared.levels.length === 0 && cleared.levelEventCount === 0 &&
+       cleared.throughputBps === 0,
+      'destroy clears bounded history and measurement state');
+  });
+
+  // 25. MPEG-TS detection metrics are bounded and reconnect-safe.
+  {
+    const invalid = [
+      {},
+      { detectMs: 0, detectedBytes: 32000 },
+      { detectMs: 'bad', detectedBytes: 'bad' },
+      { detectMs: -1000, detectedBytes: -1 }
+    ];
+    for (const cfg of invalid) {
+      const video = videoStub();
+      const ts = mpegtsStub();
+      const instance = LivePlayer.play({
+        video, mpegts: ts.mpegts, engine: 'mpegts.js', format: 'mpegts',
+        url: 'http://example.test/live/invalid', handlers: handlersStub(),
+        detectMs: cfg.detectMs, detectedBytes: cfg.detectedBytes
+      });
+      ok(ts.calls.created.options.stashInitialSize === 128 * 1024,
+        'missing or invalid detection metrics keep the conservative stash');
+      instance.destroy();
+    }
+
+    const video = videoStub();
+    const ts = mpegtsStub();
+    const instance = LivePlayer.play({
+      video, mpegts: ts.mpegts, engine: 'mpegts.js', format: 'mpegts',
+      url: 'http://example.test/live/reconnect', handlers: handlersStub(),
+      detectMs: 1000, detectedBytes: 32000, reconnectDelayMs: 1
+    });
+    video.setBuffered([[0, 2]]);
+    video.emit('progress');
+    video.emit('ended');
+    await tick();
+    ok(ts.calls.unloadCalls === 1 && ts.calls.loadCalls === 2,
+      'lightweight MPEG-TS reconnect reuses the same player');
+    ok(ts.calls.created.options.stashInitialSize === 48000,
+      'lightweight reconnect keeps the measured stash value');
+    instance.destroy();
+
+    // tv.html performs a fresh detection and a new LivePlayer.play() on full
+    // reconnect; simulate that boundary directly.
+    const full = videoStub();
+    const fullTs = mpegtsStub();
+    const fresh = LivePlayer.play({
+      video: full, mpegts: fullTs.mpegts, engine: 'mpegts.js', format: 'mpegts',
+      url: 'http://example.test/live/fresh', handlers: handlersStub(),
+      detectMs: 1000, detectedBytes: 1000
+    });
+    ok(fullTs.calls.created.options.stashInitialSize === 32 * 1024,
+      'full reconnect uses fresh detection metrics within the 32 KB bound');
+    fresh.destroy();
+
+    const fastVideo = videoStub();
+    const fastTs = mpegtsStub();
+    const fast = LivePlayer.play({
+      video: fastVideo, mpegts: fastTs.mpegts, engine: 'mpegts.js', format: 'mpegts',
+      url: 'http://example.test/live/fast', handlers: handlersStub(),
+      detectMs: 1, detectedBytes: 1000000
+    });
+    ok(fastTs.calls.created.options.stashInitialSize === 128 * 1024,
+      'fast detection never raises the stash above the 128 KB bound');
+    fast.destroy();
   }
 
   console.log('live-player.test.js: ' + checks + ' checks passed');

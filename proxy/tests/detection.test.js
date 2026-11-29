@@ -93,3 +93,113 @@ test('detection reports upstream and URL errors safely', async () => {
     await upstream.close();
   }
 });
+
+test('detection uses one bounded ranged GET when the provider supports Range', async () => {
+  const upstream = await startUpstream();
+  const proxy = await startProxy();
+  try {
+    const r = await json(apiUrl(proxy.base, '/api/detect', upstream.base + '/range'));
+    assert.equal(r.status, 200);
+    assert.equal(r.body.format, 'mpegts');
+    assert.equal(r.body.status, 206);
+    assert.equal(r.body.rangeSupported, true);
+    assert.equal(r.body.detectedBytes, 100);
+    assert.equal(upstream.requests.length, 1, 'no normal-GET fallback for a valid range');
+    assert.equal(upstream.headers[0].range, 'bytes=0-65535');
+    assert.ok(!r.body.diagnostics.some(d => /normal GET/i.test(d)));
+  } finally {
+    await proxy.close();
+    await upstream.close();
+  }
+});
+
+test('detection retries with a normal GET after a confirmed Range rejection', async () => {
+  const upstream = await startUpstream();
+  const proxy = await startProxy();
+  try {
+    const r = await json(apiUrl(proxy.base, '/api/detect', upstream.base + '/range-416-ok'));
+    assert.equal(r.status, 200);
+    assert.equal(r.body.format, 'mpegts');
+    assert.equal(r.body.status, 200);
+    assert.equal(r.body.rangeSupported, false);
+    assert.deepEqual(upstream.requests, ['/range-416-ok', '/range-416-ok']);
+    assert.equal(upstream.headers[0].range, 'bytes=0-65535');
+    assert.equal(upstream.headers[1].range, undefined, 'fallback GET must not send Range');
+    assert.ok(r.body.diagnostics.some(d => /unsatisfiable Range.*normal GET/i.test(d)));
+    assert.ok(!r.body.diagnostics.join(' ').includes('127.0.0.1'));
+  } finally {
+    await proxy.close();
+    await upstream.close();
+  }
+});
+
+test('detection fails safely when the normal GET after a Range rejection also fails', async () => {
+  const upstream = await startUpstream();
+  const proxy = await startProxy();
+  try {
+    const r = await json(apiUrl(proxy.base, '/api/detect', upstream.base + '/range-416-fails'));
+    assert.equal(r.status, 404);
+    assert.equal(r.body.error.code, 'UPSTREAM_HTTP_ERROR');
+    assert.match(r.body.error.message, /HTTP 404/);
+    assert.deepEqual(upstream.requests, ['/range-416-fails', '/range-416-fails']);
+    assert.equal(upstream.headers[1].range, undefined);
+    assert.ok((r.body.error.diagnostics || []).some(d => /normal GET also failed/i.test(d)));
+    assert.ok(!JSON.stringify(r.body).includes('127.0.0.1'));
+  } finally {
+    await proxy.close();
+    await upstream.close();
+  }
+});
+
+test('detection does not retry 401, 403, or an unconfirmed 416', async () => {
+  const upstream = await startUpstream();
+  const proxy = await startProxy();
+  try {
+    for (const path of ['/range-401', '/range-403-blocked', '/range-416-bare']) {
+      const before = upstream.requests.length;
+      const r = await json(apiUrl(proxy.base, '/api/detect', upstream.base + path));
+      assert.equal(r.body.error.code, 'UPSTREAM_HTTP_ERROR', path);
+      assert.equal(upstream.requests.length, before + 1, path + ' must not be retried');
+      assert.equal(upstream.headers[before].range, 'bytes=0-65535', path);
+    }
+    assert.ok(!JSON.stringify(upstream.headers).includes('token'), 'no credentials in test diagnostics');
+  } finally {
+    await proxy.close();
+    await upstream.close();
+  }
+});
+
+test('detection security blocks never reach the upstream and are never retried', async () => {
+  const upstream = await startUpstream();
+  const proxy = await startProxy({ allowPrivate: false });
+  try {
+    const r = await json(apiUrl(proxy.base, '/api/detect', upstream.base + '/range-403-blocked'));
+    assert.equal(r.status, 403);
+    assert.equal(r.body.error.code, 'BLOCKED_ADDRESS');
+    assert.equal(upstream.requests.length, 0, 'validation must reject before any connection');
+  } finally {
+    await proxy.close();
+    await upstream.close();
+  }
+});
+
+test('detection cancels the normal GET after the bounded prefix and leaves no connection open', async () => {
+  const upstream = await startUpstream();
+  const proxy = await startProxy({ env: { DETECT_MAX_BYTES: '512' } });
+  try {
+    const r = await json(apiUrl(proxy.base, '/api/detect', upstream.base + '/range-416-live'));
+    assert.equal(r.status, 200);
+    assert.equal(r.body.format, 'mpegts');
+    assert.deepEqual(upstream.requests, ['/range-416-live', '/range-416-live']);
+    assert.ok(r.body.detectedBytes >= 512, 'the bounded prefix must be read');
+    assert.ok(r.body.detectedBytes < 4096, 'detection must stop near the configured prefix');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(upstream.slowClosed, true, 'the live upstream socket must be destroyed');
+    let openSockets = 0;
+    upstream.sockets.forEach(function (socket) { if (!socket.destroyed) openSockets += 1; });
+    assert.equal(openSockets, 0, 'no upstream connection may remain open');
+  } finally {
+    await proxy.close();
+    await upstream.close();
+  }
+});

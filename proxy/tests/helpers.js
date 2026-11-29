@@ -126,6 +126,76 @@ function createUpstreamHandler(s) {
       res.end(body.slice(start, end + 1));
       return;
     }
+    if (pathName === '/range-416-ok') {
+      if (req.headers.range) {
+        res.writeHead(416, {
+          'Content-Type': 'text/plain',
+          'Content-Range': 'bytes */400',
+          'Accept-Ranges': 'bytes'
+        });
+        res.end('Range not satisfiable.');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+      res.end(tsBytes());
+      return;
+    }
+    if (pathName === '/range-416-bare') {
+      if (req.headers.range) {
+        res.writeHead(416, { 'Content-Type': 'text/plain' });
+        res.end('Forbidden range.');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+      res.end(tsBytes());
+      return;
+    }
+    if (pathName === '/range-416-fails') {
+      if (req.headers.range) {
+        res.writeHead(416, {
+          'Content-Type': 'text/plain',
+          'Content-Range': 'bytes */400',
+          'Accept-Ranges': 'bytes'
+        });
+        res.end('Range not satisfiable.');
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('normal GET also unavailable');
+      return;
+    }
+    if (pathName === '/range-401') {
+      res.writeHead(401, { 'Content-Type': 'text/plain', 'WWW-Authenticate': 'Basic' });
+      res.end('authentication required');
+      return;
+    }
+    if (pathName === '/range-403-blocked') {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end('{"ok":false,"error":{"code":"BLOCKED_ADDRESS"}}');
+      return;
+    }
+    if (pathName === '/range-416-live') {
+      if (req.headers.range) {
+        res.writeHead(416, {
+          'Content-Type': 'text/plain',
+          'Content-Range': 'bytes */400',
+          'Accept-Ranges': 'bytes'
+        });
+        res.end('Range not satisfiable.');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+      s.writtenBytes = tsBytes(188).length;
+      s.sockets.add(req.socket);
+      req.socket.on('close', function () { s.slowClosed = true; });
+      res.write(tsBytes(188));
+      var liveTimer = setInterval(function () {
+        if (res.destroyed) { clearInterval(liveTimer); return; }
+        s.writtenBytes += tsBytes(188).length;
+        res.write(tsBytes(188));
+      }, 5);
+      return;
+    }
     if (pathName === '/hls/master.m3u8') {
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
       res.end('#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=800000\n' +
