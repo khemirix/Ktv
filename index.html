@@ -114,6 +114,19 @@
               <div id="playerSpinner" class="pv-center-spinner" hidden aria-label="Buffering"></div>
             </div>
 
+            <div id="seekFeedback" class="pv-seek-feedback" aria-hidden="true" hidden>
+              <div id="seekFeedbackIcon" class="pv-seek-feedback-icon"></div>
+              <div id="seekFeedbackText" class="pv-seek-feedback-text"></div>
+            </div>
+
+            <div id="playerLockOverlay" class="pv-lock-overlay" hidden>
+              <button id="unlockBtn" class="pv-unlock-btn" type="button" aria-label="Unlock controls" tabindex="0">
+                <i class="fas fa-lock"></i>
+                <span>Unlock</span>
+              </button>
+              <div class="pv-lock-hint">Screen locked. Playback continues.</div>
+            </div>
+
             <div class="pv-chrome pv-bottom">
               <div class="pv-timeline-row">
                 <span id="timeCurrent" class="pv-time">0:00</span>
@@ -134,11 +147,11 @@
                   <button id="playPauseBtn" class="pv-icon-btn" type="button" aria-label="Play / pause" tabindex="0">
                     <i class="fas fa-play"></i>
                   </button>
-                  <button id="skipBackBtn" class="pv-icon-btn pv-skip-btn" type="button" aria-label="Back 10 seconds" tabindex="0">
-                    <i class="fas fa-rotate-left"></i><span>10</span>
+                  <button id="skipBackBtn" class="pv-icon-btn pv-skip-btn" type="button" aria-label="Rewind 10 seconds" tabindex="0">
+                    <i class="fas fa-rotate-left"></i><span class="pv-skip-num">10</span>
                   </button>
                   <button id="skipForwardBtn" class="pv-icon-btn pv-skip-btn" type="button" aria-label="Forward 10 seconds" tabindex="0">
-                    <i class="fas fa-rotate-right"></i><span>10</span>
+                    <i class="fas fa-rotate-right"></i><span class="pv-skip-num">10</span>
                   </button>
                   <div class="pv-volume">
                     <button id="volumeBtn" class="pv-icon-btn" type="button" aria-label="Mute / unmute" tabindex="0">
@@ -155,6 +168,9 @@
                   </button>
                   <button id="playerSettingsBtn" class="pv-text-btn" type="button" aria-label="Open settings" tabindex="0">
                     <i class="fas fa-gear"></i><span>Settings</span>
+                  </button>
+                  <button id="lockBtn" class="pv-icon-btn" type="button" aria-label="Lock controls" aria-pressed="false" tabindex="0">
+                    <i class="fas fa-lock-open"></i>
                   </button>
                   <button id="fullscreenBtn" class="pv-icon-btn" type="button" aria-label="Toggle fullscreen" tabindex="0">
                     <i class="fas fa-expand"></i>
@@ -203,15 +219,8 @@
               </div>
 
               <div id="settingsSubtitles" class="pv-settings-panel" data-panel="subtitles" hidden>
-                <button id="menuSubtitleToggle" class="pv-wide-btn" type="button" aria-pressed="true" tabindex="0" disabled>
-                  Subtitles: Loading…
-                </button>
-                <div class="pv-section-label">1. Choose language</div>
+                <div class="pv-section-label">Subtitle language</div>
                 <div id="subtitleLanguageList" class="pv-option-list"></div>
-                <div class="pv-section-label">2. Choose one of the best three</div>
-                <div id="subtitleChoiceList" class="pv-option-list"></div>
-                <div class="pv-section-label">Subtitle provider</div>
-                <div id="subtitleProviderList" class="pv-option-list"></div>
                 <div class="pv-section-label">Subtitle size</div>
                 <div id="subtitleSizeOptions" class="pv-option-grid">
                   <button class="pv-option" type="button" data-size="small" tabindex="0">Small</button>

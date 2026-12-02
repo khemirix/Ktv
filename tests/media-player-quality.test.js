@@ -73,11 +73,25 @@ function makeHlsClass() {
   function Hls() {
     this.handlers = {};
     this.calls = { startLoad: 0, recoverMediaError: 0, destroy: 0 };
+    this.levels = [];
+    this.currentLevel = -1;
+    this.nextLevel = -1;
+    this.loadLevel = -1;
+    this.autoLevel = -1;
     Hls.instances.push(this);
   }
   Hls.instances = [];
   Hls.isSupported = () => true;
-  Hls.Events = { MANIFEST_PARSED: 'manifestParsed', ERROR: 'error' };
+  Hls.Events = {
+    MANIFEST_PARSED: 'manifestParsed',
+    ERROR: 'error',
+    LEVELS_UPDATED: 'levelsUpdated',
+    LEVEL_SWITCHED: 'levelSwitched',
+    LEVEL_LOADED: 'levelLoaded',
+    LEVEL_SWITCHING: 'levelSwitching',
+    AUDIO_TRACKS_UPDATED: 'audioTracksUpdated',
+    AUDIO_TRACK_SWITCHED: 'audioTrackSwitched'
+  };
   Hls.ErrorTypes = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
   Hls.prototype.on = function (name, fn) {
     (this.handlers[name] || (this.handlers[name] = [])).push(fn);
@@ -211,9 +225,22 @@ check('medium tier selects best up to 720p regardless of array position', () => 
   assert.strictEqual(mp.chooseDefault(LINKS, 'medium'), 0);
 });
 
-check('high tier selects highest label, not links[0]', () => {
+check('high tier can select highest available quality including ORG/4K', () => {
   const { mp } = loadMediaPlayer({ navigator: { connection: { effectiveType: '4g', downlink: 10 } } });
   assert.strictEqual(mp.chooseDefault(LINKS, 'high'), 1);
+});
+
+check('high tier selects 4K when available, no 1080p cap', () => {
+  const { mp } = loadMediaPlayer({ navigator: { connection: { effectiveType: '4g', downlink: 20 } } });
+  const links = [
+    { quality: '360p', url: 'u360' },
+    { quality: '4K', url: 'u4k' },
+    { quality: '1080p', url: 'u1080' },
+    { quality: 'ORG', url: 'uorg' }
+  ];
+  assert.strictEqual(mp.chooseDefault(links, 'high'), 3); // ORG ranks highest
+  const linksNoOrg = links.filter((l) => l.quality !== 'ORG');
+  assert.strictEqual(mp.chooseDefault(linksNoOrg, 'high'), 1); // 4K
 });
 
 check('unknown tier stays conservative', () => {
@@ -371,6 +398,86 @@ check('direct MP4 quality switch preserves playback position', () => {
   player.load('https://cdn.example/second.mp4', {});
   video.emit('loadedmetadata');
   assert.strictEqual(video.currentTime, 42);
+  player.destroy();
+});
+
+check('manual HLS quality locks exact level and does not enable ABR', () => {
+  const Hls = makeHlsClass();
+  const { mp } = loadMediaPlayer({ Hls });
+  const video = makeVideo({ nativeHls: false });
+  const qualityEvents = [];
+  const player = mp.create(video, { onQualityChanged: (q) => qualityEvents.push(q) });
+  player.load('https://hls.example/master.m3u8', {});
+  const hls = Hls.instances[0];
+  hls.levels = [
+    { height: 360, bitrate: 500000 },
+    { height: 720, bitrate: 1200000 },
+    { height: 1080, bitrate: 2500000 },
+    { height: 2160, bitrate: 8000000 }
+  ];
+  hls.emit(Hls.Events.MANIFEST_PARSED, {});
+  const res = player.setQuality('manual', 360, '360p');
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(hls.currentLevel, 0);
+  assert.strictEqual(hls.nextLevel, 0);
+  assert.strictEqual(hls.loadLevel, 0);
+  hls.currentLevel = 0;
+  hls.emit(Hls.Events.LEVEL_SWITCHED, {}, { level: 0 });
+  const last = qualityEvents[qualityEvents.length - 1];
+  assert.strictEqual(last.mode, 'manual');
+  assert.strictEqual(last.levelIndex, 0);
+  // Simulate ABR attempt by emitting level switch event; player should reapply manual lock.
+  hls.currentLevel = 2;
+  hls.emit(Hls.Events.LEVEL_SWITCHED, {}, { level: 2 });
+  assert.strictEqual(hls.currentLevel, 0);
+  player.destroy();
+});
+
+check('Auto restores adaptive HLS quality', () => {
+  const Hls = makeHlsClass();
+  const { mp } = loadMediaPlayer({ Hls });
+  const video = makeVideo({ nativeHls: false });
+  const player = mp.create(video, {});
+  player.load('https://hls.example/master.m3u8', {});
+  const hls = Hls.instances[0];
+  hls.levels = [{ height: 360 }, { height: 1080 }];
+  hls.emit(Hls.Events.MANIFEST_PARSED, {});
+  player.setQuality('manual', 360, '360p');
+  const res = player.setQuality('auto');
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(hls.currentLevel, -1);
+  assert.strictEqual(hls.nextLevel, -1);
+  assert.strictEqual(hls.loadLevel, -1);
+  player.destroy();
+});
+
+check('manual quality persists across HLS levels update/recovery events', () => {
+  const Hls = makeHlsClass();
+  const { mp } = loadMediaPlayer({ Hls });
+  const video = makeVideo({ nativeHls: false });
+  const player = mp.create(video, {});
+  player.load('https://hls.example/master.m3u8', {});
+  const hls = Hls.instances[0];
+  hls.levels = [{ height: 360 }, { height: 720 }, { height: 1080 }];
+  hls.emit(Hls.Events.MANIFEST_PARSED, {});
+  player.setQuality('manual', 720, '720p');
+  assert.strictEqual(hls.currentLevel, 1);
+  hls.emit(Hls.Events.LEVELS_UPDATED, {});
+  assert.strictEqual(hls.currentLevel, 1);
+  hls.emit(Hls.Events.LEVEL_LOADED, {});
+  assert.strictEqual(hls.currentLevel, 1);
+  player.destroy();
+});
+
+check('native HLS/manual unsupported engine is reported honestly', () => {
+  const { mp } = loadMediaPlayer({});
+  const video = makeVideo({ nativeHls: true });
+  const player = mp.create(video, {});
+  player.load('https://hls.example/master.m3u8', {});
+  assert.strictEqual(player.kind(), 'native-hls');
+  const res = player.setQuality('manual', 360, '360p');
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual(res.reason, 'unsupported-engine');
   player.destroy();
 });
 

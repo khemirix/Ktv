@@ -182,6 +182,7 @@ function createContext(initialTracks) {
     qualityRank: realMediaPlayer.qualityRank,
     create(video, handlers) {
       const audioListeners = [];
+      const qualityListeners = [];
       const controller = {
         load(url, opts) {
           loads.push({ url, opts, handlers });
@@ -202,7 +203,12 @@ function createContext(initialTracks) {
         onAudioTracksChanged(fn) {
           audioListeners.push(fn);
           return function () {};
-        }
+        },
+        setQuality(mode) {
+          return mode === 'auto' ? { ok: true, mode: 'auto' } : { ok: false, reason: 'unsupported-engine' };
+        },
+        getQualityState() { return { supported: false, mode: 'auto', levels: [] }; },
+        onQualityChanged(fn) { qualityListeners.push(fn); return function () {}; }
       };
       controller.emitPlaying = (url) => handlers.onPlaying({ url, kind: 'stub' });
       state.lastController = controller;
@@ -212,34 +218,49 @@ function createContext(initialTracks) {
 
   sandbox.TMDB = { getImdbId: () => Promise.resolve('tt1234567') };
   sandbox.Subtitles = {
-    providers: [
-      { id: 'auto', label: 'Auto' },
-      { id: 'mysubs', label: 'MySubs' },
-      { id: 'subtitles-website', label: 'subtitles.website' },
-      { id: 'subdl', label: 'SubDL' },
-      { id: 'wyzie', label: 'Wyzie Subs' },
-      { id: 'opensubtitles', label: 'OpenSubtitles.com' }
+    languages: [
+      { code: 'ar', label: 'Arabic' },
+      { code: 'fr', label: 'French' },
+      { code: 'en', label: 'English' },
+      { code: 'pl', label: 'Polish' }
     ],
     applyStyle() { subtitleCalls.push(['applyStyle']); return { size: 'medium', background: 'dark' }; },
-    attach() {
+    attach(video, meta, onStatus) {
       const manager = {
         setEnabled(on) { subtitleCalls.push(['setEnabled', on]); },
-        setProvider(id) { subtitleCalls.push(['setProvider', id]); },
         setLanguage(code) {
           subtitleCalls.push(['setLanguage', code]);
-          return true;
-        },
-        selectSubtitle(id) {
-          subtitleCalls.push(['selectSubtitle', id]);
           return true;
         },
         setSize(size) { subtitleCalls.push(['setSize', size]); },
         setBackground(bg) { subtitleCalls.push(['setBackground', bg]); },
         resync() { subtitleCalls.push(['resync']); },
         forceReload() { subtitleCalls.push(['forceReload']); },
-        getState() { return { status: 'on', languages: [{ code: 'ar', label: 'العربية' }], enabled: true }; },
+        getState() {
+          return {
+            status: 'on',
+            enabled: true,
+            activeCode: 'ar',
+            name: 'Arabic',
+            languages: [
+              { code: 'ar', label: 'Arabic', status: 'ready', active: true, subtitle: { name: 'Arabic' } },
+              { code: 'fr', label: 'French', status: 'ready', active: false, subtitle: { name: 'French' } },
+              { code: 'en', label: 'English', status: 'searching', active: false, subtitle: null },
+              { code: 'pl', label: 'Polish', status: 'unavailable', active: false, subtitle: null }
+            ]
+          };
+        },
         destroy() { subtitleCalls.push(['destroy']); }
       };
+      if (onStatus) {
+        const snap = manager.getState();
+        onStatus(snap.status, snap.name, {
+          languages: snap.languages,
+          activeCode: snap.activeCode,
+          enabled: snap.enabled,
+          subtitle: { name: snap.name }
+        });
+      }
       return manager;
     }
   };
@@ -335,21 +356,21 @@ async function main() {
 
   // 2. Subtitle controls forward every setting.
   player.setSubtitleEnabled(false);
-  player.setSubtitleProvider('mysubs');
   player.setSubtitleLanguage('ar');
   player.setSubtitleSize('large');
   player.setSubtitleBackground('solid');
   const names = ctx.subtitleCalls.map((call) => call[0]);
   assert.ok(names.indexOf('setEnabled') !== -1);
-  assert.ok(names.indexOf('setProvider') !== -1);
   assert.ok(names.indexOf('setLanguage') !== -1);
   assert.ok(names.indexOf('setSize') !== -1);
   assert.ok(names.indexOf('setBackground') !== -1);
   assert.ok(names.indexOf('resync') !== -1);
-  console.log('PASS subtitle enable, provider, language, size, background, and resync work');
+  assert.strictEqual(player.getState().subtitleLanguages.length, 4);
+  console.log('PASS subtitle enable, language, size, background, and resync work');
 
   // 3. Keyboard shortcuts and menu navigation.
   const video = videoStub;
+  player.getState().seekable = true; // stubbed video in node tests
   video.currentTime = 50;
   let event = dispatchKey(ctx, 'ArrowLeft');
   assert.strictEqual(event.prevented, true);

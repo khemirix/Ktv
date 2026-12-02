@@ -171,6 +171,9 @@ function createContext() {
       controller.emitPlaying = (url) => {
         if (handlers.onPlaying) handlers.onPlaying({ url, kind: 'stub' });
       };
+      controller.emitQuality = (info) => {
+        if (handlers.onQualityChanged) handlers.onQualityChanged(info);
+      };
       state.lastController = controller;
       return controller;
     }
@@ -218,17 +221,37 @@ const LINKS_D = [
   { quality: '360p', url: 'https://hls.example/d-360.m3u8' }
 ];
 
-function activeIndex(qualityList) {
-  return qualityList.children.findIndex((button) => button.classList.contains('active'));
+function qualityButtons(qualityList) {
+  return qualityList.children.filter((button) => button.getAttribute && button.getAttribute('data-index') !== null);
+}
+
+function autoButton(qualityList) {
+  return qualityList.children.find((button) => button.getAttribute && button.getAttribute('data-quality-auto') === '1') || null;
+}
+
+function activeQualityIndex(qualityList) {
+  const buttons = qualityButtons(qualityList);
+  return buttons.findIndex((button) => button.classList.contains('active'));
+}
+
+function emitClick(qualityList, button, selector) {
+  const event = {
+    target: {
+      closest: (sel) => (sel === selector ? button : null)
+    },
+    preventDefault() {}
+  };
+  (qualityList.listeners.click || []).forEach((fn) => fn(event));
 }
 
 function clickQuality(qualityList, index) {
-  const button = qualityList.children[index];
-  const event = {
-    target: { closest: () => button },
-    preventDefault() {}
-  };
-  qualityList.listeners.click[0](event);
+  const button = qualityButtons(qualityList)[index];
+  emitClick(qualityList, button, '.pv-option[data-index]');
+}
+
+function clickAuto(qualityList) {
+  const button = autoButton(qualityList);
+  emitClick(qualityList, button, '.pv-option[data-quality-auto]');
 }
 
 async function main() {
@@ -248,27 +271,32 @@ async function main() {
   assert.strictEqual(ctx.loads.length, 1);
   assert.strictEqual(ctx.loads[0].url, LINKS_A[3].url);
   assert.strictEqual(ctx.loads[0].opts.fallbackUrl, LINKS_A[1].url);
-  assert.strictEqual(qualityList.children.length, LINKS_A.length);
-  assert.strictEqual(activeIndex(qualityList), -1);
+  assert.strictEqual(qualityButtons(qualityList).length, LINKS_A.length);
+  assert.strictEqual(autoButton(qualityList).classList.contains('active'), true);
+  assert.strictEqual(activeQualityIndex(qualityList), -1);
   assert.strictEqual(badge.textContent, 'Loading 360p…');
   assert.match(badge.title, /slow connection/);
   console.log('PASS initial automatic selection uses 360p and waits for playback');
 
   ctx.state.lastController.emitPlaying(LINKS_A[3].url);
-  assert.strictEqual(activeIndex(qualityList), 3);
+  assert.strictEqual(activeQualityIndex(qualityList), -1);
+  assert.strictEqual(autoButton(qualityList).classList.contains('active'), true);
   assert.strictEqual(badge.textContent, '360p');
   console.log('PASS badge and active button update only after playback starts');
 
   // 2. Manual selection overrides the automatic choice for this playback.
-  clickQuality(qualityList, 0);
+  const btn1080 = qualityButtons(qualityList).findIndex((b) => b.getAttribute('data-label') === '1080p');
+  clickQuality(qualityList, btn1080);
   await flush();
   assert.strictEqual(ctx.loads.length, 2);
   assert.strictEqual(ctx.loads[1].url, LINKS_A[0].url);
-  assert.strictEqual(activeIndex(qualityList), -1);
+  assert.strictEqual(ctx.loads[1].opts.qualityMode, 'manual');
+  assert.strictEqual(activeQualityIndex(qualityList), -1);
   assert.strictEqual(badge.textContent, 'Loading 1080p…');
   ctx.state.lastController.emitPlaying(LINKS_A[0].url);
-  assert.strictEqual(activeIndex(qualityList), 0);
-  assert.strictEqual(badge.textContent, '1080p');
+  assert.strictEqual(activeQualityIndex(qualityList), btn1080);
+  assert.strictEqual(autoButton(qualityList).classList.contains('active'), false);
+  assert.strictEqual(badge.textContent, '1080p • Manual');
   console.log('PASS manual selection overrides automatic choice without extra reload');
 
   // 3. Remember persists an explicitly active quality.
@@ -284,10 +312,10 @@ async function main() {
   assert.strictEqual(ctx.loads[2].url, LINKS_B[1].url);
   assert.strictEqual(ctx.loads[2].player, 2);
   assert.strictEqual(ctx.state.destroyed, 1);
-  assert.strictEqual(activeIndex(qualityList), -1);
+  assert.strictEqual(autoButton(qualityList).classList.contains('active'), true);
   assert.strictEqual(badge.textContent, 'Loading 360p…');
   ctx.state.lastController.emitPlaying(LINKS_B[1].url);
-  assert.strictEqual(activeIndex(qualityList), 1);
+  assert.strictEqual(activeQualityIndex(qualityList), -1);
   console.log('PASS new title resets automatic selection and discards manual choice');
 
   // 5. Stored preference overrides the automatic low-network default.
@@ -297,7 +325,7 @@ async function main() {
   assert.strictEqual(ctx.loads[3].url, LINKS_C[1].url);
   assert.match(badge.title, /Saved quality preference/);
   ctx.state.lastController.emitPlaying(LINKS_C[1].url);
-  assert.strictEqual(activeIndex(qualityList), 1);
+  assert.strictEqual(activeQualityIndex(qualityList), -1);
   assert.strictEqual(badge.textContent, '720p');
   console.log('PASS stored quality preference overrides automatic selection');
 
@@ -308,8 +336,54 @@ async function main() {
   assert.strictEqual(ctx.loads[4].url, LINKS_D[1].url);
   assert.strictEqual(ctx.loads[4].player, 4);
   ctx.state.lastController.emitPlaying(LINKS_D[1].url);
-  assert.strictEqual(activeIndex(qualityList), 1);
+  assert.strictEqual(activeQualityIndex(qualityList), -1);
   console.log('PASS new episode recalculates automatic selection');
+
+  // 7. Manual selection locks mode; Auto restores adaptive mode.
+  await player.open(LINKS_C, 'Manual Auto', { type: 'movie' });
+  await flush();
+  ctx.state.lastController.emitPlaying(LINKS_C[2].url);
+  const beforeManual = ctx.loads.length;
+  const btn720 = qualityButtons(qualityList).findIndex((b) => b.getAttribute('data-label') === '720p');
+  clickQuality(qualityList, btn720); // 720p
+  await flush();
+  assert.strictEqual(ctx.loads.length, beforeManual + 1);
+  assert.strictEqual(ctx.loads[ctx.loads.length - 1].url, LINKS_C[1].url);
+  assert.strictEqual(player.getState().qualityMode, 'manual');
+  ctx.state.lastController.emitPlaying(LINKS_C[1].url);
+  ctx.state.lastController.emitQuality({ supported: true, mode: 'manual', desiredLabel: '720p', levelIndex: 1, levels: [{index:0,height:360,label:'360p'},{index:1,height:720,label:'720p'},{index:2,height:1080,label:'1080p'}] });
+  assert.strictEqual(player.getState().qualityDisplay, '720p • Manual');
+  clickAuto(qualityList);
+  assert.strictEqual(player.getState().qualityMode, 'auto');
+  assert.strictEqual(autoButton(qualityList).classList.contains('active'), true);
+  console.log('PASS manual selection and Auto restore work');
+
+  // 8. All available qualities appear, ORG/4K not capped, slow start still shows all.
+  const LINKS_ALL = [
+    { quality: 'ORG', url: 'https://hls.example/all-org.m3u8' },
+    { quality: '4K', url: 'https://hls.example/all-4k.m3u8' },
+    { quality: '1080p', url: 'https://hls.example/all-1080.m3u8' },
+    { quality: '720p', url: 'https://hls.example/all-720.m3u8' },
+    { quality: '480p', url: 'https://hls.example/all-480.m3u8' },
+    { quality: '360p', url: 'https://hls.example/all-360.m3u8' }
+  ];
+  await player.open(LINKS_ALL, 'All Qualities', { type: 'movie' });
+  await flush();
+  const labels = qualityButtons(qualityList).map((b) => b.getAttribute('data-label'));
+  ['ORG','4K','1080p','720p','480p','360p'].forEach((q) => assert.ok(labels.includes(q), 'missing ' + q));
+  assert.strictEqual(ctx.loads[ctx.loads.length - 1].url, LINKS_ALL[5].url); // 360p on slow
+  assert.strictEqual(badge.textContent, 'Loading 360p…');
+  console.log('PASS all available qualities shown and slow connection starts at 360p');
+
+  // 9. Native/unsupported manual switching does not falsely claim success.
+  ctx.state.lastController.setQuality = () => ({ ok: false, reason: 'unsupported-engine' });
+  const beforeUnsupported = ctx.loads.length;
+  const btn4k = qualityButtons(qualityList).findIndex((b) => b.getAttribute('data-label') === '4K');
+  clickQuality(qualityList, btn4k);
+  await flush();
+  assert.strictEqual(ctx.loads.length, beforeUnsupported);
+  assert.match(player.getState().hint, /not supported/i);
+  console.log('PASS unsupported manual switching is reported honestly');
 
   console.log('player quality-flow tests passed');
 }
