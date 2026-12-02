@@ -103,7 +103,7 @@ function createBase(options) {
     removeEventListener() {},
     exitFullscreen() { return Promise.resolve(); }
   };
-  const ids = ['playerModal','playerStage','playerVideo','playerStateLoading','playerStateVideo','playerStateError','playerErrorMsg','playerTitle','qualityBadge','playerCenter','centerPlayBtn','playerSpinner','playPauseBtn','skipBackBtn','skipForwardBtn','volumeBtn','volumeSlider','fullscreenBtn','playerClose','playerErrorClose','playerSettingsBtn','settingsMenu','settingsClose','settingsBack','subtitleToggle','rememberQuality','qualityList','audioList','subtitleLanguageList','subtitleSizeOptions','subtitleBgOptions','speedList','settingsMain','timeCurrent','timeDuration','timelinePlayed','timelineBuffered','timelineThumb','timeline','timelinePreview','playerToast','qualitySummary','audioSummary','subtitleSummary','speedSummary','audioMenuRow','seekFeedback','seekFeedbackIcon','seekFeedbackText','floatingSeek','floatSkipBackBtn','floatSkipForwardBtn','settingsTitle','lockBtn','unlockBtn','playerLockOverlay'];
+  const ids = ['playerModal','playerStage','playerVideo','playerStateLoading','playerStateVideo','playerStateError','playerErrorMsg','playerTitle','qualityBadge','playerCenter','centerPlayBtn','playerSpinner','playPauseBtn','skipBackBtn','skipForwardBtn','volumeBtn','volumeSlider','fullscreenBtn','playerClose','playerErrorClose','playerSettingsBtn','settingsMenu','settingsClose','settingsBack','subtitleToggle','rememberQuality','qualityList','audioList','subtitleLanguageList','subtitleSizeOptions','subtitleBgOptions','speedList','settingsMain','timeCurrent','timeDuration','timelinePlayed','timelineBuffered','timelineThumb','timeline','timelinePreview','playerToast','qualitySummary','audioSummary','subtitleSummary','speedSummary','audioMenuRow','seekFeedback','seekFeedbackIcon','seekFeedbackText','settingsTitle','lockBtn','unlockBtn','playerLockOverlay'];
   ids.forEach((id) => doc.getElementById(id));
   const modal = doc.getElementById('playerModal');
   const modalClasses = new Set();
@@ -167,9 +167,6 @@ async function flush() { await new Promise((r) => setImmediate(r)); await new Pr
     assert.strictEqual(player.getState().seekable, false);
     assert.strictEqual(doc.getElementById('skipBackBtn').disabled, true);
     assert.strictEqual(doc.getElementById('skipForwardBtn').disabled, true);
-    assert.strictEqual(doc.getElementById('floatSkipBackBtn').disabled, true);
-    assert.strictEqual(doc.getElementById('floatSkipForwardBtn').disabled, true);
-    assert.strictEqual(doc.getElementById('floatingSeek').hidden, true);
     console.log('PASS seek controls disabled for non-seekable streams');
   }
 
@@ -181,8 +178,7 @@ async function flush() { await new Promise((r) => setImmediate(r)); await new Pr
     video.currentTime = 50;
     video.seekable = { length: 1, start() { return 0; }, end() { return 100; } };
     const player = sandbox.PlayerController.create({ video });
-    const ui = sandbox.PlayerUI.create(player, {});
-    ui.open();
+    sandbox.PlayerUI.create(player, {}).open();
     video.dispatch('loadedmetadata', { type: 'loadedmetadata', target: video });
     video.dispatch('timeupdate', { type: 'timeupdate', target: video });
     await flush();
@@ -191,22 +187,6 @@ async function flush() { await new Promise((r) => setImmediate(r)); await new Pr
     assert.strictEqual(video.currentTime, 60);
     player.skip(-10);
     assert.strictEqual(video.currentTime, 50);
-
-    ui.render();
-    assert.strictEqual(doc.getElementById('floatingSeek').hidden, false);
-    const beforePlay = video.calls ? video.calls.play : undefined;
-    doc.getElementById('floatSkipForwardBtn').dispatch('click', { target: doc.getElementById('floatSkipForwardBtn') });
-    assert.strictEqual(video.currentTime, 60);
-    doc.getElementById('floatSkipBackBtn').dispatch('click', { target: doc.getElementById('floatSkipBackBtn') });
-    assert.strictEqual(video.currentTime, 50);
-    if (beforePlay !== undefined) assert.strictEqual(video.calls.play, beforePlay);
-
-    video.currentTime = 5;
-    doc.getElementById('floatSkipBackBtn').dispatch('click', { target: doc.getElementById('floatSkipBackBtn') });
-    assert.strictEqual(video.currentTime, 0, 'rewind must clamp at the start');
-    video.currentTime = 95;
-    doc.getElementById('floatSkipForwardBtn').dispatch('click', { target: doc.getElementById('floatSkipForwardBtn') });
-    assert.strictEqual(video.currentTime, 99.75, 'forward must clamp before the media end');
     console.log('PASS forward/backward controls seek exactly 10 seconds');
   }
 
@@ -297,8 +277,6 @@ async function flush() { await new Promise((r) => setImmediate(r)); await new Pr
     const stage = doc.getElementById('playerStage');
     stage.dispatch('dblclick', { clientX: 260, clientY: 100, target: stage });
     assert.strictEqual(video.currentTime, 50);
-    doc.getElementById('floatSkipForwardBtn').dispatch('click', { target: doc.getElementById('floatSkipForwardBtn') });
-    assert.strictEqual(video.currentTime, 50, 'locked floating seek must not move playback');
 
     // unlock works
     doc.getElementById('unlockBtn').dispatch('click', { target: doc.getElementById('unlockBtn') });

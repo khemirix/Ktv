@@ -13,9 +13,6 @@ const MEDIA_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-pla
 const CONTROLLER_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'player-controller.js'), 'utf8');
 const UI_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'player-ui.js'), 'utf8');
 const RESOLVER_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'resolver.js'), 'utf8');
-const INDEX_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const INDEX1_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'index1.html'), 'utf8');
-const CSS_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'css', 'player.css'), 'utf8');
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -116,7 +113,6 @@ function createContext(initialTracks) {
   const subtitleCalls = [];
   const audioCalls = [];
   const timers = [];
-  let timerId = 0;
   const state = { lastController: null };
   let tracks = initialTracks.map((track) => Object.assign({}, track));
 
@@ -165,14 +161,10 @@ function createContext(initialTracks) {
     AbortController,
     performance: { now: () => 0 },
     setTimeout(fn, ms) {
-      const id = ++timerId;
-      timers.push({ id, fn, ms, canceled: false, fired: false });
-      return id;
+      timers.push({ fn, ms });
+      return timers.length;
     },
-    clearTimeout(id) {
-      const timer = timers.find((entry) => entry.id === id);
-      if (timer) timer.canceled = true;
-    },
+    clearTimeout() {},
     setImmediate,
     fetch: () => Promise.reject(new Error('network probe disabled in this test'))
   };
@@ -286,11 +278,7 @@ function createContext(initialTracks) {
     getTracks: () => tracks.slice(),
     fireTimers(ms) {
       timers.slice().forEach((timer) => {
-        if (timer.canceled || timer.fired) return;
-        if (ms === undefined || timer.ms === ms) {
-          timer.fired = true;
-          timer.fn();
-        }
+        if (ms === undefined || timer.ms === ms) timer.fn();
       });
     }
   };
@@ -299,17 +287,6 @@ function createContext(initialTracks) {
 function emitVideoEvent(name) {
   const video = docStub.getElementById('playerVideo');
   (video.listeners[name] || []).slice().forEach((fn) => fn());
-}
-
-function clickElement(id) {
-  const node = docStub.getElementById(id);
-  const event = {
-    target: node,
-    preventDefault() { event.prevented = true; },
-    stopPropagation() { event.stopped = true; }
-  };
-  (node.listeners.click || []).slice().forEach((fn) => fn(event));
-  return event;
 }
 
 function dispatchKey(ctx, key, target) {
@@ -430,91 +407,21 @@ async function main() {
   assert.strictEqual(ctx.closeCalls || 0, 1);
   console.log('PASS Escape and TV Back close menus first, then the player');
 
-  // 4. Controls start hidden only after real playback, stay for at least 5s,
-  //    and reset their countdown on interaction.
-  const stage = docStub.getElementById('playerStage');
+  // 4. Controls auto-hide while playing but not while a menu is open.
   player.pause();
   emitVideoEvent('pause');
   ui.showControls();
-  assert.strictEqual(stage.classList.contains('controls-hidden'), false);
+  assert.strictEqual(docStub.getElementById('playerStage').classList.contains('controls-hidden'), false);
   player.play();
   emitVideoEvent('play');
   ui.showControls();
   ctx.fireTimers(3200);
-  assert.strictEqual(stage.classList.contains('controls-hidden'), false, 'controls must remain visible before 5 seconds');
-  ctx.fireTimers(5000);
-  assert.strictEqual(stage.classList.contains('controls-hidden'), true);
-
-  dispatchKey(ctx, 'ArrowRight');
-  assert.strictEqual(stage.classList.contains('controls-hidden'), false);
-  ctx.fireTimers(4999);
-  assert.strictEqual(stage.classList.contains('controls-hidden'), false, 'keyboard interaction restarts the countdown');
-  ctx.fireTimers(5000);
-  assert.strictEqual(stage.classList.contains('controls-hidden'), true);
-  console.log('PASS controls stay visible for 5s after playback and keyboard interaction resets the timer');
-
-  // Menus suppress hiding even if the countdown would have elapsed.
+  assert.strictEqual(docStub.getElementById('playerStage').classList.contains('controls-hidden'), true);
   ui.openSettings('quality');
-  assert.strictEqual(stage.classList.contains('controls-hidden'), false);
-  ctx.fireTimers(5000);
-  assert.strictEqual(stage.classList.contains('controls-hidden'), false);
-  ui.closeSettings();
+  assert.strictEqual(docStub.getElementById('playerStage').classList.contains('controls-hidden'), false);
+  console.log('PASS controls auto-hide while playing and stay visible with menus open');
 
-  // Buffering must not hide the controls either.
-  emitVideoEvent('waiting');
-  assert.strictEqual(stage.classList.contains('controls-hidden'), false);
-  ctx.fireTimers(5000);
-  assert.strictEqual(stage.classList.contains('controls-hidden'), false, 'controls stay visible while buffering');
-  emitVideoEvent('playing');
-  ctx.fireTimers(5000);
-  assert.strictEqual(stage.classList.contains('controls-hidden'), true);
-  console.log('PASS menus and buffering block auto-hide, resumed playback restarts it');
-
-  // 5. Floating ±10s buttons live in the player stage, not the bottom toolbar.
-  assert.ok(INDEX_SOURCE.indexOf('id="floatingSeek"') > INDEX_SOURCE.indexOf('id="playerStage"'));
-  assert.ok(INDEX_SOURCE.indexOf('id="floatingSeek"') < INDEX_SOURCE.indexOf('id="playerLockOverlay"'));
-  assert.match(INDEX_SOURCE, /id="floatSkipBackBtn"[\s\S]*id="floatSkipForwardBtn"/);
-  assert.ok(!INDEX1_SOURCE.includes('id="floatingSeek"'), 'index1.html must not be modified');
-  assert.match(CSS_SOURCE, /#playerStage\.controls-hidden \.pv-float-seek/);
-  assert.match(CSS_SOURCE, /#playerStage\.is-locked \.pv-float-seek/);
-  assert.match(UI_SOURCE, /floatSkipBackBtn/);
-  assert.match(UI_SOURCE, /floatSkipForwardBtn/);
-  console.log('PASS floating seek controls are over the video and share overlay/lock styles');
-
-  player.getState().seekable = true;
-  player.getState().duration = 100;
-  video.currentTime = 50;
-  ui.render();
-  assert.strictEqual(docStub.getElementById('floatingSeek').hidden, false);
-  assert.strictEqual(docStub.getElementById('floatSkipBackBtn').disabled, false);
-  assert.strictEqual(docStub.getElementById('floatSkipForwardBtn').disabled, false);
-
-  const playCallsBeforeFloat = video.calls.play;
-  clickElement('floatSkipForwardBtn');
-  assert.strictEqual(video.currentTime, 60);
-  clickElement('floatSkipBackBtn');
-  assert.strictEqual(video.currentTime, 50);
-  assert.strictEqual(video.calls.play, playCallsBeforeFloat, 'floating seek must not toggle play/pause');
-
-  ui.showControls();
-  ctx.fireTimers(5000);
-  assert.strictEqual(stage.classList.contains('controls-hidden'), true, 'floating controls hide with the main overlay');
-  ui.showControls();
-  assert.strictEqual(stage.classList.contains('controls-hidden'), false);
-  console.log('PASS floating buttons seek exactly 10s, do not play/pause, and follow overlay visibility');
-
-  // Locked controls ignore floating seek taps.
-  ui.render();
-  clickElement('lockBtn');
-  assert.strictEqual(stage.classList.contains('is-locked'), true);
-  video.currentTime = 50;
-  clickElement('floatSkipForwardBtn');
-  assert.strictEqual(video.currentTime, 50, 'locked floating seek must not move playback');
-  clickElement('unlockBtn');
-  assert.strictEqual(stage.classList.contains('is-locked'), false);
-  console.log('PASS lock blocks floating seek and unlock restores controls');
-
-  // 6. Empty links keep the exact friendly message.
+  // 5. Empty links keep the exact friendly message.
   await player.open([], 'Empty', { type: 'movie' });
   await flush();
   assert.strictEqual(

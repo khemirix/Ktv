@@ -315,8 +315,7 @@ var PlayerController = (function () {
     video.addEventListener('playing', onPlay);
     video.addEventListener('pause', onPause);
     video.addEventListener('waiting', onWaiting);
-    // canplay only refreshes metadata; it does not mean playback has started.
-    video.addEventListener('canplay', updateTime);
+    video.addEventListener('canplay', onPlay);
     video.addEventListener('ended', onEnded);
     video.addEventListener('volumechange', onVolume);
     video.addEventListener('ratechange', onRate);
@@ -804,7 +803,7 @@ var PlayerController = (function () {
       video.removeEventListener('playing', onPlay);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('waiting', onWaiting);
-      video.removeEventListener('canplay', updateTime);
+      video.removeEventListener('canplay', onPlay);
       video.removeEventListener('ended', onEnded);
       video.removeEventListener('volumechange', onVolume);
       video.removeEventListener('ratechange', onRate);
