@@ -23,25 +23,6 @@ var PlayerController = (function () {
   function qualityLabel(link, index) {
     return (link && (link.quality || link.name)) || ('Link ' + (index + 1));
   }
-  function normalizeQualityLabel(label) {
-    var raw = String(label || '').trim();
-    if (!raw) return 'Auto';
-    var lower = raw.toLowerCase();
-    if (lower === 'auto') return 'Auto';
-    if (lower === 'org' || lower.indexOf('original') !== -1) return 'ORG';
-    if (/4\s*k|2160/.test(lower)) return '4K';
-    var m = /(\d{3,4})\s*p?/.exec(lower);
-    if (m) return parseInt(m[1], 10) + 'p';
-    return raw;
-  }
-
-  function qualityHeight(label) {
-    var norm = normalizeQualityLabel(label);
-    if (norm === 'ORG') return Infinity;
-    if (norm === '4K') return 2160;
-    var m = /(\d{3,4})p/.exec(norm);
-    return m ? parseInt(m[1], 10) : null;
-  }
   function findQualityIndex(links, label) {
     if (!label) return -1;
     var target = String(label).toLowerCase();
@@ -50,15 +31,13 @@ var PlayerController = (function () {
     }
     return -1;
   }
-  function hintFor(tier, saved, mode) {
-    if (mode === 'manual') return 'Manual quality selected — automatic switching is off';
+  function hintFor(tier, saved) {
     if (saved) return 'Saved quality preference: ' + saved;
-    if (tier === 'high') return 'High quality selected automatically for a fast connection';
+    if (tier === 'high') return 'Highest quality selected automatically for a fast connection';
     if (tier === 'low') return 'Lowest quality selected automatically for a slow connection';
     if (tier === 'medium') return 'Balanced quality selected automatically for your connection';
     return 'Conservative quality selected automatically — network speed unavailable';
   }
-
   function formatTime(seconds) {
     if (!isFinite(seconds) || seconds < 0) return '0:00';
     var total = Math.floor(seconds);
@@ -67,55 +46,6 @@ var PlayerController = (function () {
     var s = total % 60;
     return h ? h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0')
              : m + ':' + String(s).padStart(2, '0');
-  }
-
-  function qualityOptionFromLink(link, index) {
-    var label = normalizeQualityLabel(qualityLabel(link, index));
-    return {
-      id: 'src:' + index,
-      label: label,
-      sourceIndex: index,
-      url: link.url || '',
-      rank: qualityHeight(label)
-    };
-  }
-
-  function buildQualityOptions(state) {
-    var out = [];
-    var seen = {};
-    function add(opt) {
-      var key = normalizeQualityLabel(opt.label);
-      if (!key || seen[key]) return;
-      seen[key] = true;
-      out.push({
-        id: opt.id,
-        label: key,
-        sourceIndex: typeof opt.sourceIndex === 'number' ? opt.sourceIndex : -1,
-        url: opt.url || '',
-        rank: typeof opt.rank === 'number' ? opt.rank : qualityHeight(key)
-      });
-    }
-    (state.links || []).forEach(function (link, index) { add(qualityOptionFromLink(link, index)); });
-    (state.playbackQualityLevels || []).forEach(function (level, i) {
-      var label = normalizeQualityLabel(level.label || (level.height ? (level.height + 'p') : ''));
-      if (!label) return;
-      if (seen[label]) return;
-      add({ id: 'hls:' + i + ':' + label, label: label, sourceIndex: -1, url: '', rank: level.height || qualityHeight(label) });
-    });
-    out.sort(function (a, b) {
-      var ar = a.rank === Infinity ? 100000 : (a.rank || 0);
-      var br = b.rank === Infinity ? 100000 : (b.rank || 0);
-      return br - ar;
-    });
-    state.qualityOptions = out;
-  }
-
-  function findQualityOption(state, label) {
-    var want = normalizeQualityLabel(label);
-    for (var i = 0; i < (state.qualityOptions || []).length; i++) {
-      if (state.qualityOptions[i].label === want) return state.qualityOptions[i];
-    }
-    return null;
   }
 
   function create(options) {
@@ -129,7 +59,6 @@ var PlayerController = (function () {
     var desiredAudio = null;
     var switchingAudio = false;
     var toastTimer = null;
-    var userPlaybackArmedUntil = 0;
 
     var state = {
       title: '',
@@ -137,8 +66,6 @@ var PlayerController = (function () {
       error: '',
       notice: '',
       links: [],
-      qualityOptions: [],
-      playbackQualityLevels: [],
       selectedIndex: -1,
       selectedUrl: '',
       fallbackUrl: '',
@@ -146,12 +73,7 @@ var PlayerController = (function () {
       hint: '',
       qualityLabel: '',
       qualityDisplay: '—',
-      qualityMode: 'auto', // auto | manual
-      qualitySupported: true,
-      pendingQualityLabel: '',
       remembered: !!storageGet(QUALITY_PREF_KEY),
-      autoplayBlocked: false,
-      seekable: false,
       currentTime: 0,
       duration: 0,
       buffered: 0,
@@ -163,9 +85,12 @@ var PlayerController = (function () {
       currentAudioTrack: -1,
       subtitleStatus: 'idle',
       subtitleName: '',
-      subtitleEnabled: false,
-      subtitleLanguage: '',
+      subtitleEnabled: true,
+      subtitleLanguage: 'ar',
       subtitleLanguages: [],
+      subtitleChoices: [],
+      subtitleSelectedId: '',
+      subtitleProvider: 'auto',
       subtitleSize: 'medium',
       subtitleBackground: 'dark'
     };
@@ -183,18 +108,13 @@ var PlayerController = (function () {
         error: state.error,
         notice: state.notice,
         links: state.links.slice(),
-        qualityOptions: state.qualityOptions.slice(),
         selectedIndex: state.selectedIndex,
         selectedUrl: state.selectedUrl,
         tier: state.tier,
         hint: state.hint,
         qualityLabel: state.qualityLabel,
         qualityDisplay: state.qualityDisplay,
-        qualityMode: state.qualityMode,
-        qualitySupported: state.qualitySupported,
         remembered: state.remembered,
-        autoplayBlocked: state.autoplayBlocked,
-        seekable: state.seekable,
         currentTime: state.currentTime,
         duration: state.duration,
         buffered: state.buffered,
@@ -209,6 +129,9 @@ var PlayerController = (function () {
         subtitleEnabled: state.subtitleEnabled,
         subtitleLanguage: state.subtitleLanguage,
         subtitleLanguages: state.subtitleLanguages.slice(),
+        subtitleChoices: state.subtitleChoices.slice(),
+        subtitleSelectedId: state.subtitleSelectedId,
+        subtitleProvider: state.subtitleProvider,
         subtitleSize: state.subtitleSize,
         subtitleBackground: state.subtitleBackground,
         speeds: SPEEDS.slice(),
@@ -242,21 +165,6 @@ var PlayerController = (function () {
       emitState();
     }
 
-    function isSeekable() {
-      var dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-      // Live streams often report Infinity/NaN duration or a tiny seekable window.
-      if (!dur || !isFinite(dur)) return false;
-      try {
-        if (video.seekable && video.seekable.length > 0) {
-          var end = video.seekable.end(video.seekable.length - 1);
-          var start = video.seekable.start(0);
-          if (isFinite(end) && isFinite(start) && (end - start) > 1) return true;
-          return false;
-        }
-      } catch (e) {}
-      return dur > 0;
-    }
-
     function updateTime() {
       state.currentTime = video.currentTime || 0;
       state.duration = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
@@ -265,15 +173,12 @@ var PlayerController = (function () {
         try { end = video.buffered.end(video.buffered.length - 1); } catch (e) {}
       }
       state.buffered = state.duration ? clamp(end / state.duration, 0, 1) : 0;
-      state.seekable = isSeekable();
       emit('timeupdate', snapshot());
     }
 
     function onPlay() {
       if (state.status === 'error') return;
       state.status = 'playing';
-      state.autoplayBlocked = false;
-      state.notice = '';
       updateTime();
       emitState();
     }
@@ -322,18 +227,10 @@ var PlayerController = (function () {
     document.addEventListener('fullscreenchange', onFullscreen);
     document.addEventListener('webkitfullscreenchange', onFullscreen);
 
-    function updateQualityDisplay() {
-      if (!state.qualityLabel) return;
-      state.qualityDisplay = normalizeQualityLabel(state.qualityLabel) + (state.qualityMode === 'manual' ? ' • Manual' : '');
-      state.hint = hintFor(state.tier, state.remembered ? storageGet(QUALITY_PREF_KEY) : '', state.qualityMode);
-    }
-
     function markQuality(index, url) {
       state.selectedIndex = index;
-      state.selectedUrl = url || (state.links[index] && state.links[index].url) || state.selectedUrl;
-      state.qualityLabel = normalizeQualityLabel(qualityLabel(state.links[index], index));
-      buildQualityOptions(state);
-      updateQualityDisplay();
+      state.qualityLabel = qualityLabel(state.links[index], index);
+      state.qualityDisplay = state.qualityLabel;
       if (subs && typeof subs.resync === 'function') subs.resync();
       emit('qualitychange', state.qualityLabel);
       emitState();
@@ -376,52 +273,6 @@ var PlayerController = (function () {
       emitState();
     }
 
-    function onPlaybackQualityChanged(info) {
-      if (!info) return;
-      state.qualitySupported = !!info.supported || state.qualityMode === 'auto';
-      if (info.levels && info.levels.length) {
-        state.playbackQualityLevels = info.levels.slice();
-      } else if (info.supported === false) {
-        state.playbackQualityLevels = [];
-      }
-      buildQualityOptions(state);
-
-      var active = null;
-      if (info.levels && info.levelIndex >= 0) {
-        for (var i = 0; i < info.levels.length; i++) {
-          if (info.levels[i].index === info.levelIndex) { active = info.levels[i]; break; }
-        }
-      }
-      var activeLabel = active ? normalizeQualityLabel(active.label || (active.height ? (active.height + 'p') : '')) : '';
-
-      if (state.qualityMode === 'manual') {
-        var desired = normalizeQualityLabel(info.desiredLabel || state.pendingQualityLabel || state.qualityLabel);
-        if (desired) state.pendingQualityLabel = desired;
-        if (desired && activeLabel && desired === activeLabel) {
-          state.qualityLabel = desired;
-          state.pendingQualityLabel = '';
-          updateQualityDisplay();
-        } else if (desired && !state.qualityLabel) {
-          state.qualityDisplay = 'Switching to ' + desired + '…';
-          state.hint = 'Waiting for ' + desired + ' to become active';
-        }
-      } else if (state.qualityMode === 'auto') {
-        state.pendingQualityLabel = '';
-        if (activeLabel) {
-          state.qualityLabel = activeLabel;
-          updateQualityDisplay();
-        }
-      }
-      emitState();
-    }
-
-    function defaultSubtitleLanguages() {
-      var langs = (window.Subtitles && Subtitles.languages) || [];
-      return langs.map(function (lang) {
-        return { code: lang.code, label: lang.label, status: 'searching', subtitle: null, active: false };
-      });
-    }
-
     function resolveSubtitleMeta(opts, myToken) {
       var meta = {
         imdbId: opts.imdbId || null,
@@ -449,29 +300,38 @@ var PlayerController = (function () {
         var style = Subtitles.applyStyle();
         state.subtitleSize = style.size;
         state.subtitleBackground = style.background;
+        state.subtitleProvider = validStoredProvider();
         subs = Subtitles.attach(video, meta, function (status, name, info) {
           if (myToken !== token) return;
           state.subtitleStatus = status;
           state.subtitleName = name || '';
-          state.subtitleEnabled = !!(info && info.enabled);
-          state.subtitleLanguage = (info && info.activeCode) || '';
-          state.subtitleLanguages = (info && info.languages) ? info.languages.slice() : defaultSubtitleLanguages();
+          state.subtitleEnabled = status !== 'off';
+          if (info) {
+            state.subtitleLanguages = info.languages || [];
+            state.subtitleChoices = info.choices || [];
+            state.subtitleSelectedId = info.selectedId || '';
+            state.subtitleProvider = info.provider || state.subtitleProvider;
+            state.subtitleLanguage = info.language || state.subtitleLanguage;
+          }
           emit('subtitlechange', snapshot());
           emitState();
-        }, {});
+        }, {
+          enabled: true,
+          provider: state.subtitleProvider,
+          language: state.subtitleLanguage
+        });
       });
     }
 
-    function armUserPlayback(ms) {
-      var now = Date.now ? Date.now() : (+new Date());
-      userPlaybackArmedUntil = Math.max(userPlaybackArmedUntil, now + (ms || 8000));
-      return userPlaybackArmedUntil;
+    function validStoredProvider() {
+      var saved = storageGet('ktv_sub_provider');
+      var known = (window.Subtitles && Subtitles.providers) || [];
+      return known.some(function (p) { return p.id === saved; }) ? saved : 'auto';
     }
 
     function open(links, title, opts) {
       var myToken = ++token;
       opts = opts || {};
-      if (opts.armUserPlayback) armUserPlayback(opts.armUserPlayback === true ? 8000 : Number(opts.armUserPlayback) || 8000);
       if (!opts.title) opts.title = title || '';
       if (player) { player.destroy(); player = null; }
       if (subs) { subs.destroy(); subs = null; }
@@ -480,8 +340,6 @@ var PlayerController = (function () {
       switchingAudio = false;
 
       state.links = Array.isArray(links) ? links.slice() : [];
-      state.playbackQualityLevels = [];
-      buildQualityOptions(state);
       state.title = title || '';
       state.status = 'loading';
       state.error = '';
@@ -493,12 +351,14 @@ var PlayerController = (function () {
       state.currentAudioTrack = -1;
       state.subtitleStatus = 'loading';
       state.subtitleName = '';
-      state.subtitleEnabled = false;
-      state.subtitleLanguage = '';
-      state.subtitleLanguages = defaultSubtitleLanguages();
+      state.subtitleLanguages = ((window.Subtitles && Subtitles.languages) || []).map(function (lang) {
+        return { code: lang.code, label: lang.label, count: 0 };
+      });
+      state.subtitleChoices = [];
+      state.subtitleSelectedId = '';
+      state.subtitleProvider = validStoredProvider();
+      state.subtitleLanguage = storageGet('ktv_sub_lang') || 'ar';
       state.remembered = !!storageGet(QUALITY_PREF_KEY);
-      state.autoplayBlocked = false;
-      state.seekable = false;
       emitState();
 
       if (!state.links.length) {
@@ -516,9 +376,7 @@ var PlayerController = (function () {
         state.selectedIndex = index;
         state.selectedUrl = state.links[index].url;
         state.fallbackUrl = MediaPlayer.fallbackFor(state.links, tier);
-        state.qualityMode = 'auto';
-        state.qualitySupported = true;
-        state.hint = hintFor(tier, prefIndex >= 0 ? saved : '', 'auto');
+        state.hint = hintFor(tier, prefIndex >= 0 ? saved : '');
         state.qualityDisplay = 'Loading ' + qualityLabel(state.links[index], index) + '…';
         emitState();
 
@@ -529,11 +387,7 @@ var PlayerController = (function () {
             else notice(message);
           },
           onAutoplayBlocked: function () {
-            if (myToken === token) {
-              state.autoplayBlocked = true;
-              notice('Playback was blocked by the browser. Tap play to start.');
-              emitState();
-            }
+            if (myToken === token) notice('Press play to start the video');
           },
           onPlaying: function (info) {
             if (myToken !== token || !info) return;
@@ -549,19 +403,13 @@ var PlayerController = (function () {
               if (subs) subs.resync();
             }
           },
-          onAudioTracksChanged: onAudioTracksChanged,
-          onQualityChanged: function (info) {
-            if (myToken !== token) return;
-            onPlaybackQualityChanged(info);
-          }
+          onAudioTracksChanged: onAudioTracksChanged
         });
         unsubscribeAudio = player.onAudioTracksChanged(onAudioTracksChanged);
 
         player.load(state.selectedUrl, {
           fallbackUrl: state.selectedUrl === state.fallbackUrl ? '' : state.fallbackUrl,
-          autoplay: true,
-          armUserPlaybackUntil: userPlaybackArmedUntil,
-          qualityMode: 'auto'
+          autoplay: true
         });
         attachSubtitles(opts, myToken);
         return true;
@@ -572,97 +420,24 @@ var PlayerController = (function () {
     }
 
     function selectQuality(index) {
-      if (index === 'auto' || index === -1) return setQualityAuto();
-      var option = null;
-      if (typeof index === 'string' && index.indexOf('label:') === 0) {
-        option = findQualityOption(state, index.slice(6));
-      } else {
-        index = Number(index);
-        if (index >= 0 && index < state.links.length) {
-          option = qualityOptionFromLink(state.links[index], index);
-          option = findQualityOption(state, option.label) || option;
-        }
-      }
-      if (!player || !option) return false;
-
-      var label = normalizeQualityLabel(option.label);
-      var height = qualityHeight(label);
-
-      // Prefer in-player HLS level lock when supported (no URL reload, ABR off).
-      if (typeof player.setQuality === 'function') {
-        var modeResult = player.setQuality('manual', height === Infinity ? 2160 : height, label);
-        if (modeResult && modeResult.ok) {
-          state.qualityMode = 'manual';
-          state.qualitySupported = true;
-          state.pendingQualityLabel = label;
-          // Do not mark selected before player confirms the active level.
-          state.qualityLabel = '';
-          state.qualityDisplay = 'Switching to ' + label + '…';
-          state.hint = 'Waiting for ' + label + ' to become active';
-          emitState();
-          return true;
-        }
-        if (modeResult && modeResult.reason === 'unsupported-engine') {
-          state.qualityMode = 'manual';
-          state.qualitySupported = false;
-          state.hint = 'Manual quality switching is not supported by this playback engine on this device';
-          notice('Manual quality switching is not supported by this playback engine');
-          emitState();
-          return false;
-        }
-        // level-unavailable falls through to URL-based selection below.
-      }
-
-      if (option.sourceIndex >= 0 && option.url === state.selectedUrl) {
-        state.selectedIndex = option.sourceIndex;
-        state.qualityMode = 'manual';
-        state.qualityLabel = label;
-        updateQualityDisplay();
-        emitState();
-        return true;
-      }
-
-      if (option.sourceIndex < 0 || !option.url) {
-        state.qualityMode = 'manual';
-        state.qualitySupported = false;
-        state.hint = 'This quality is not switchable by the current playback engine';
-        notice('This quality cannot be switched manually by the current playback engine');
-        emitState();
-        return false;
-      }
+      index = Number(index);
+      if (!player || index < 0 || index >= state.links.length) return false;
+      var link = state.links[index];
+      if (link.url === state.selectedUrl) return false;
 
       desiredAudio = captureAudioSelection();
-      state.selectedUrl = option.url;
-      state.selectedIndex = option.sourceIndex;
-      state.qualityMode = 'manual';
-      state.pendingQualityLabel = label;
+      state.selectedUrl = link.url;
+      state.selectedIndex = index;
       state.qualityLabel = '';
-      state.qualityDisplay = 'Loading ' + label + '…';
-      state.hint = 'Waiting for ' + label + ' to start';
+      state.qualityDisplay = 'Loading ' + qualityLabel(link, index) + '…';
+      state.hint = 'Waiting for ' + qualityLabel(link, index) + ' to start';
       emitState();
 
-      player.load(option.url, {
-        fallbackUrl: option.url === state.fallbackUrl ? '' : state.fallbackUrl,
-        autoplay: true,
-        armUserPlaybackUntil: userPlaybackArmedUntil,
-        qualityMode: 'manual',
-        qualityHeight: height === Infinity ? null : height,
-        qualityLabel: label
+      player.load(link.url, {
+        fallbackUrl: link.url === state.fallbackUrl ? '' : state.fallbackUrl,
+        autoplay: true
       });
       if (subs && typeof subs.forceReload === 'function') subs.forceReload();
-      return true;
-    }
-
-    function setQualityAuto() {
-      if (!player) return false;
-      if (typeof player.setQuality === 'function') {
-        player.setQuality('auto');
-      }
-      state.qualityMode = 'auto';
-      state.pendingQualityLabel = '';
-      state.hint = hintFor(state.tier, state.remembered ? storageGet(QUALITY_PREF_KEY) : '', 'auto');
-      if (state.qualityLabel) state.qualityDisplay = state.qualityLabel;
-      emitState();
       return true;
     }
 
@@ -682,17 +457,9 @@ var PlayerController = (function () {
       try {
         var result = video.play();
         if (result && typeof result.catch === 'function') {
-          result.catch(function () {
-            state.autoplayBlocked = true;
-            notice('Playback was blocked by the browser. Tap play to start.');
-            emitState();
-          });
+          result.catch(function () { notice('Press play to start the video'); });
         }
-      } catch (e) {
-        state.autoplayBlocked = true;
-        notice('Playback could not start on this device. Tap play to start.');
-        emitState();
-      }
+      } catch (e) { notice('Playback could not start on this device'); }
     }
     function pause() { try { video.pause(); } catch (e) {} }
     function togglePlay() {
@@ -700,16 +467,11 @@ var PlayerController = (function () {
       else pause();
     }
     function seekTo(seconds) {
-      if (!state.seekable) return false;
-      if (!isFinite(state.duration) || state.duration <= 0) return false;
-      video.currentTime = clamp(seconds, 0, Math.max(0, state.duration - 0.25));
+      if (!isFinite(state.duration) || state.duration <= 0) return;
+      video.currentTime = clamp(seconds, 0, state.duration);
       updateTime();
-      return true;
     }
-    function skip(delta) {
-      if (!state.seekable) return false;
-      return seekTo((video.currentTime || 0) + Number(delta || 0));
-    }
+    function skip(delta) { seekTo((video.currentTime || 0) + Number(delta || 0)); }
     function setVolume(value) {
       video.volume = clamp(Number(value), 0, 1);
       if (video.volume > 0 && video.muted) video.muted = false;
@@ -742,15 +504,32 @@ var PlayerController = (function () {
     }
 
     function setSubtitleEnabled(on) { if (subs) subs.setEnabled(on); }
+    function setSubtitleProvider(id) {
+      if (subs) subs.setProvider(id);
+      state.subtitleProvider = id;
+      emitState();
+    }
     function setSubtitleLanguage(code) {
       if (!subs) return false;
       var ok = subs.setLanguage(code);
       if (ok) {
-        var snap = subs.getState();
-        state.subtitleLanguage = snap.activeCode || code;
-        state.subtitleEnabled = !!snap.enabled;
-        state.subtitleName = snap.name || '';
-        state.subtitleStatus = snap.status || 'none';
+        state.subtitleLanguage = code;
+        state.subtitleSelectedId = '';
+        state.subtitleName = '';
+        state.subtitleStatus = 'none';
+        emitState();
+      }
+      return ok;
+    }
+    function chooseSubtitle(id) {
+      if (!subs || typeof subs.selectSubtitle !== 'function') return false;
+      var ok = subs.selectSubtitle(id);
+      if (ok) {
+        var choices = state.subtitleChoices.slice();
+        for (var i = 0; i < choices.length; i++) {
+          if (String(choices[i].id) === String(id)) state.subtitleName = choices[i].name || '';
+        }
+        state.subtitleSelectedId = String(id);
         emitState();
       }
       return ok;
@@ -835,7 +614,6 @@ var PlayerController = (function () {
       destroy: destroy,
       showError: showError,
       notice: notice,
-      armUserPlayback: armUserPlayback,
       play: play,
       pause: pause,
       togglePlay: togglePlay,
@@ -846,10 +624,11 @@ var PlayerController = (function () {
       setPlaybackRate: setPlaybackRate,
       toggleFullscreen: toggleFullscreen,
       selectQuality: selectQuality,
-      setQualityAuto: setQualityAuto,
       rememberQuality: rememberQuality,
       setSubtitleEnabled: setSubtitleEnabled,
+      setSubtitleProvider: setSubtitleProvider,
       setSubtitleLanguage: setSubtitleLanguage,
+      chooseSubtitle: chooseSubtitle,
       setSubtitleSize: setSubtitleSize,
       setSubtitleBackground: setSubtitleBackground,
       setAudioTrack: setAudioTrack,

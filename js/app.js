@@ -147,9 +147,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
 
   function playLinks(links, title, opts) {
     openModal();
-    var options = opts || {};
-    if (!Object.prototype.hasOwnProperty.call(options, 'armUserPlayback')) options.armUserPlayback = true;
-    return player.open(links, title, options);
+    return player.open(links, title, opts || {});
   }
 
 
@@ -443,12 +441,6 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   document.getElementById('detailsPlayBtn').addEventListener('click', function () {
     var ctx = _detailsContext;
     if (!ctx) return;
-    // Preserve user activation for autoplay on the upcoming load.
-    try { if (player && player.armUserPlayback) player.armUserPlayback(10000); } catch (e) {}
-    try {
-      var v = document.getElementById('playerVideo');
-      if (v && v.play) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
-    } catch (e) {}
     if (ctx.type === 'tv') {
       var season = ctx.season || (ctx.details.seasons[0] && ctx.details.seasons[0].season_number) || 1;
       var ep = ctx.episodes && ctx.episodes[0];
@@ -456,11 +448,10 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
         season: season,
         episode: ep ? ep.episode_number : 1,
         episodeName: ep ? ep.name : '',
-        details: ctx.details,
-        armUserPlayback: 10000
+        details: ctx.details
       });
     } else {
-      startPlayback(ctx.key, 'movie', { armUserPlayback: 10000 });
+      startPlayback(ctx.key, 'movie');
     }
   });
 

@@ -32,9 +32,10 @@ var PlayerUI = (function () {
     var lastLinkKey = '';
     var lastAudioKey = '';
     var lastLanguageKey = '';
+    var lastChoiceKey = '';
+    var lastProviderKey = '';
     var lastSpeedKey = '';
     var scrubbing = false;
-    var locked = false;
 
     function settingsOpen() {
       return !!(settings && !settings.hidden);
@@ -43,7 +44,6 @@ var PlayerUI = (function () {
     function open() {
       if (modal) modal.classList.add('active');
       document.body.style.overflow = 'hidden';
-      unlockControls();
       showControls();
     }
 
@@ -51,18 +51,16 @@ var PlayerUI = (function () {
       if (modal) modal.classList.remove('active');
       document.body.style.overflow = '';
       closeSettings();
-      unlockControls();
       if (hideTimer) clearTimeout(hideTimer);
     }
 
     function hideControls() {
-      if (locked || !stage || settingsOpen()) return;
+      if (!stage || settingsOpen()) return;
       var s = controller.getState();
       if (s.status === 'playing' || s.status === 'buffering') stage.classList.add('controls-hidden');
     }
 
     function showControls() {
-      if (locked) return;
       if (stage) stage.classList.remove('controls-hidden');
       if (hideTimer) clearTimeout(hideTimer);
       var s = controller.getState();
@@ -72,7 +70,7 @@ var PlayerUI = (function () {
     }
 
     function openSettings(panel) {
-      if (!settings || locked) return;
+      if (!settings) return;
       settings.hidden = false;
       showPanel(panel || 'main');
       showControls();
@@ -106,97 +104,37 @@ var PlayerUI = (function () {
       else controller.close();
     }
 
-    function setLockButtonState() {
-      var lockBtn = el('lockBtn');
-      if (lockBtn) {
-        lockBtn.setAttribute('aria-pressed', locked ? 'true' : 'false');
-        lockBtn.setAttribute('aria-label', locked ? 'Unlock controls' : 'Lock controls');
-        setIcon(lockBtn, locked ? 'lock' : 'lock-open');
-      }
-    }
-
-    function lockControls() {
-      if (locked) return;
-      locked = true;
-      closeSettings();
-      if (stage) {
-        stage.classList.add('is-locked');
-        stage.classList.remove('controls-hidden');
-      }
-      setLockButtonState();
-      show(el('playerLockOverlay'), true);
-      var unlock = el('unlockBtn');
-      if (unlock && unlock.focus) {
-        try { unlock.focus(); } catch (e) {}
-      }
-    }
-
-    function unlockControls() {
-      locked = false;
-      if (stage) stage.classList.remove('is-locked');
-      setLockButtonState();
-      show(el('playerLockOverlay'), false);
-      var lockBtn = el('lockBtn');
-      if (lockBtn && lockBtn.focus && modal && modal.classList.contains('active')) {
-        try { lockBtn.focus(); } catch (e) {}
-      }
-    }
-
     function renderQuality(s) {
       var list = el('qualityList');
       if (!list) return;
-      var options = (s.qualityOptions && s.qualityOptions.length) ? s.qualityOptions : (s.links || []).map(function (l, i) {
-        return { id: 'src:' + i, label: l.quality || l.name || ('Link ' + (i + 1)), sourceIndex: i };
-      });
-      var key = s.qualityMode + '|' + options.map(function (o) {
-        return o.id + ':' + o.label + ':' + o.sourceIndex;
+      var key = s.links.map(function (l, i) {
+        return i + ':' + (l.quality || l.name || '') + ':' + l.url;
       }).join('|');
-      var activeLabel = String(s.qualityLabel || '').toLowerCase();
-      if (key !== lastLinkKey) {
-        lastLinkKey = key;
-        list.innerHTML = '';
-        var autoBtn = document.createElement('button');
-        autoBtn.type = 'button';
-        autoBtn.className = 'pv-option';
-        autoBtn.setAttribute('data-quality-auto', '1');
-        autoBtn.textContent = 'Auto';
-        list.appendChild(autoBtn);
-
-        if (!options.length) {
-          var empty = document.createElement('div');
-          empty.className = 'pv-option-empty';
-          empty.textContent = 'No quality options available';
-          list.appendChild(empty);
-        } else {
-          options.forEach(function (opt) {
-            var btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'pv-option';
-            btn.setAttribute('data-index', String(opt.sourceIndex >= 0 ? opt.sourceIndex : -1));
-            btn.setAttribute('data-label', opt.label);
-            btn.setAttribute('data-quality-id', opt.id || '');
-            btn.textContent = opt.label;
-            list.appendChild(btn);
-          });
+      if (key === lastLinkKey) {
+        var activeButtons = list.querySelectorAll('.pv-option');
+        for (var j = 0; j < activeButtons.length; j++) {
+          var label = activeButtons[j].getAttribute('data-label') || '';
+          var isActive = !!s.qualityLabel && label === s.qualityLabel;
+          activeButtons[j].classList.toggle('active', isActive);
         }
+        return;
       }
-
-      var activeButtons = list.querySelectorAll('.pv-option');
-      for (var j = 0; j < activeButtons.length; j++) {
-        var isAuto = activeButtons[j].getAttribute('data-quality-auto') === '1';
-        var label = String(activeButtons[j].getAttribute('data-label') || '').toLowerCase();
-        var isActive = isAuto ? (s.qualityMode === 'auto') : (!!activeLabel && label === activeLabel && s.qualityMode === 'manual');
-        activeButtons[j].classList.toggle('active', isActive);
+      lastLinkKey = key;
+      list.innerHTML = '';
+      if (!s.links.length) {
+        list.innerHTML = '<div class="pv-option-empty">No quality options available</div>';
+        return;
       }
-    }
-
-    function audioTrackLabel(track) {
-      var label = track.label || track.language || ('Audio ' + (track.index + 1));
-      var meta = [];
-      if (track.language && track.language !== label) meta.push(track.language);
-      if (track.codec) meta.push(track.codec);
-      if (track.channels) meta.push(track.channels + 'ch');
-      return meta.length ? label + ' (' + meta.join(', ') + ')' : label;
+      s.links.forEach(function (link, index) {
+        var label = (link.quality || link.name || ('Link ' + (index + 1)));
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pv-option';
+        btn.setAttribute('data-index', String(index));
+        btn.setAttribute('data-label', label);
+        btn.textContent = label;
+        list.appendChild(btn);
+      });
     }
 
     function renderAudio(s) {
@@ -210,7 +148,7 @@ var PlayerUI = (function () {
         : 'Not available');
 
       var key = s.audioTracks.map(function (t) {
-        return t.index + ':' + t.language + ':' + t.label + ':' + t.codec + ':' + t.channels + ':' + (t.selected ? 1 : 0);
+        return t.index + ':' + t.language + ':' + t.label + ':' + (t.selected ? 1 : 0);
       }).join('|');
       if (!visible || key === lastAudioKey) return;
       lastAudioKey = key;
@@ -221,49 +159,101 @@ var PlayerUI = (function () {
         btn.type = 'button';
         btn.className = 'pv-option' + (track.index === s.currentAudioTrack ? ' active' : '');
         btn.setAttribute('data-index', String(track.index));
-        btn.textContent = audioTrackLabel(track);
-        btn.title = audioTrackLabel(track);
+        btn.textContent = (track.label || track.language || ('Track ' + (track.index + 1)));
+        if (track.language && track.language !== track.label) {
+          btn.title = track.language;
+        }
         list.appendChild(btn);
       });
     }
 
-    function subtitleSummary(s) {
-      if (s.subtitleStatus === 'loading') return 'Searching…';
-      if (s.subtitleEnabled && s.subtitleLanguage) return s.subtitleLanguage.toUpperCase();
-      var ready = (s.subtitleLanguages || []).some(function (lang) { return lang.status === 'ready'; });
-      return ready ? 'Off' : 'Unavailable';
-    }
-
     function renderSubtitleOptions(s) {
-      var cc = el('subtitleToggle');
-      var active = s.subtitleEnabled && !!s.subtitleLanguage;
-      if (cc) {
-        cc.setAttribute('aria-pressed', active ? 'true' : 'false');
-        cc.disabled = !s.subtitleLanguage;
+      var toggle = el('menuSubtitleToggle');
+      if (toggle) {
+        var labels = {
+          loading: 'Subtitles: Loading…',
+          on: 'Subtitles: On',
+          off: 'Subtitles: Off',
+          none: 'No subtitles found'
+        };
+        text(toggle, labels[s.subtitleStatus] || 'Subtitles');
+        toggle.setAttribute('aria-pressed', s.subtitleEnabled && s.subtitleStatus === 'on' ? 'true' : 'false');
+        toggle.disabled = s.subtitleStatus === 'loading' || (!s.subtitleName && s.subtitleStatus !== 'on');
       }
-      text(el('subtitleSummary'), subtitleSummary(s));
+      var cc = el('subtitleToggle');
+      if (cc) {
+        cc.setAttribute('aria-pressed', s.subtitleEnabled && s.subtitleStatus === 'on' ? 'true' : 'false');
+        cc.disabled = s.subtitleStatus === 'loading' || (!s.subtitleName && s.subtitleStatus !== 'on');
+      }
+      text(el('subtitleSummary'),
+        s.subtitleStatus === 'on' ? (s.subtitleLanguage || 'ar').toUpperCase() :
+        (s.subtitleStatus === 'loading' ? 'Loading…' : s.subtitleStatus));
 
       var langList = el('subtitleLanguageList');
-      var languages = s.subtitleLanguages || [];
+      var allowed = { ar: true, fr: true, en: true, pl: true };
+      var languages = (s.subtitleLanguages || []).filter(function (lang) {
+        return lang && allowed[lang.code];
+      });
+      if (!languages.length && window.Subtitles && Subtitles.languages) {
+        languages = Subtitles.languages.map(function (lang) {
+          return { code: lang.code, label: lang.label, count: 0 };
+        });
+      }
       var langKey = languages.map(function (l) {
-        return l.code + ':' + l.status + ':' + (l.active ? 1 : 0);
-      }).join('|');
+        return l.code + ':' + l.label + ':' + (l.count || 0);
+      }).join('|') + ':' + s.subtitleLanguage;
       if (langList && langKey !== lastLanguageKey) {
         lastLanguageKey = langKey;
         langList.innerHTML = '';
         languages.forEach(function (lang) {
           var btn = document.createElement('button');
           btn.type = 'button';
-          var isActive = !!lang.active && !!s.subtitleEnabled;
-          btn.className = 'pv-option' + (isActive ? ' active' : '');
+          btn.className = 'pv-option' + (lang.code === s.subtitleLanguage ? ' active' : '');
           btn.setAttribute('data-code', lang.code);
-          var label = lang.label;
-          if (lang.status === 'searching') label += ' · Searching…';
-          if (lang.status === 'unavailable') label += ' · Unavailable';
-          btn.textContent = label;
-          btn.disabled = lang.status !== 'ready';
-          btn.title = lang.status === 'ready' ? lang.label : label;
+          btn.textContent = lang.label + ' (' + (Number(lang.count) || 0) + ')';
           langList.appendChild(btn);
+        });
+      }
+
+      var choiceList = el('subtitleChoiceList');
+      var choices = s.subtitleChoices || [];
+      var choiceKey = s.subtitleLanguage + '|' + s.subtitleSelectedId + '|' + choices.map(function (item) {
+        return item.id + ':' + item.name + ':' + (item.providerLabel || item.provider || '');
+      }).join('|');
+      if (choiceList && choiceKey !== lastChoiceKey) {
+        lastChoiceKey = choiceKey;
+        choiceList.innerHTML = '';
+        if (!choices.length) {
+          choiceList.innerHTML = '<div class="pv-option-empty">' +
+            (s.subtitleStatus === 'loading' ? 'Searching…' : 'No subtitles for this language') +
+            '</div>';
+        } else {
+          choices.forEach(function (item) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'pv-option' + (item.id === s.subtitleSelectedId ? ' active' : '');
+            btn.setAttribute('data-choice-id', String(item.id));
+            var provider = item.providerLabel || item.provider || 'Provider';
+            btn.textContent = provider + ' · ' + (item.release || item.name || 'Subtitle');
+            btn.title = [provider, item.release, item.name].filter(Boolean).join('\n');
+            choiceList.appendChild(btn);
+          });
+        }
+      }
+
+      var providerList = el('subtitleProviderList');
+      var providers = (window.Subtitles && Subtitles.providers) || [];
+      var providerKey = providers.map(function (p) { return p.id; }).join('|') + ':' + s.subtitleProvider;
+      if (providerList && providerKey !== lastProviderKey) {
+        lastProviderKey = providerKey;
+        providerList.innerHTML = '';
+        providers.forEach(function (provider) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'pv-option' + (provider.id === s.subtitleProvider ? ' active' : '');
+          btn.setAttribute('data-id', provider.id);
+          btn.textContent = provider.label;
+          providerList.appendChild(btn);
         });
       }
 
@@ -296,27 +286,6 @@ var PlayerUI = (function () {
       });
     }
 
-    var seekFeedbackTimer = null;
-    function showSeekFeedback(direction, seconds) {
-      var node = el('seekFeedback');
-      var iconNode = el('seekFeedbackIcon');
-      var textNode = el('seekFeedbackText');
-      if (!node) return;
-      node.hidden = false;
-      node.classList.remove('left', 'right', 'show');
-      node.classList.add(direction === 'back' ? 'left' : 'right');
-      if (iconNode) iconNode.innerHTML = '<i class="fas fa-' + (direction === 'back' ? 'rotate-left' : 'rotate-right') + '"></i>';
-      if (textNode) textNode.textContent = (direction === 'back' ? '-' : '+') + seconds + 's';
-      // force reflow for repeated taps
-      void node.offsetWidth;
-      node.classList.add('show');
-      if (seekFeedbackTimer) clearTimeout(seekFeedbackTimer);
-      seekFeedbackTimer = setTimeout(function () {
-        node.classList.remove('show');
-        setTimeout(function () { if (!node.classList.contains('show')) node.hidden = true; }, 180);
-      }, 650);
-    }
-
     function render(s, quiet) {
       var active = modal && modal.classList.contains('active');
       if (!active) return;
@@ -330,13 +299,11 @@ var PlayerUI = (function () {
       text(el('qualityBadge'), s.qualityDisplay || '—');
       if (el('qualityBadge')) el('qualityBadge').title = s.hint || '';
 
-      var paused = s.status === 'paused' || s.status === 'ended' || s.status === 'idle' || !!s.autoplayBlocked;
+      var paused = s.status === 'paused' || s.status === 'ended' || s.status === 'idle';
       show(el('playerCenter'), !initialLoading && s.status !== 'error' && (paused || s.status === 'buffering' || s.status === 'loading'));
       show(el('centerPlayBtn'), paused && s.status !== 'error');
-      show(el('playerSpinner'), (s.status === 'buffering' || (!initialLoading && s.status === 'loading')) && !s.autoplayBlocked);
+      show(el('playerSpinner'), s.status === 'buffering' || (!initialLoading && s.status === 'loading'));
       setIcon(el('playPauseBtn'), paused ? 'play' : 'pause');
-      setLockButtonState();
-      show(el('playerLockOverlay'), locked);
 
       text(el('timeCurrent'), s.formattedCurrentTime);
       text(el('timeDuration'), s.formattedDuration || '0:00');
@@ -350,14 +317,6 @@ var PlayerUI = (function () {
         el('timeline').setAttribute('aria-valuenow', String(Math.round(s.currentTime)));
         el('timeline').setAttribute('aria-valuetext', s.formattedCurrentTime + ' of ' + s.formattedDuration);
       }
-
-      var seekDisabled = !s.seekable;
-      [el('skipBackBtn'), el('skipForwardBtn'), el('timeline')].forEach(function (node) {
-        if (!node) return;
-        node.disabled = !!seekDisabled;
-        node.setAttribute('aria-disabled', seekDisabled ? 'true' : 'false');
-        if (seekDisabled) node.classList.add('is-disabled'); else node.classList.remove('is-disabled');
-      });
 
       setIcon(el('volumeBtn'), s.muted || s.volume === 0 ? 'volume-xmark' : 'volume-up');
       if (el('volumeSlider') && document.activeElement !== el('volumeSlider')) {
@@ -410,11 +369,9 @@ var PlayerUI = (function () {
     function bind() {
       click(el('playPauseBtn'), function () { controller.togglePlay(); });
       click(el('centerPlayBtn'), function () { controller.togglePlay(); });
-      click(el('skipBackBtn'), function (e) { if (e && e.stopPropagation) e.stopPropagation(); if (controller.skip(-10) !== false) showSeekFeedback('back', 10); });
-      click(el('skipForwardBtn'), function (e) { if (e && e.stopPropagation) e.stopPropagation(); if (controller.skip(10) !== false) showSeekFeedback('forward', 10); });
+      click(el('skipBackBtn'), function () { controller.skip(-10); });
+      click(el('skipForwardBtn'), function () { controller.skip(10); });
       click(el('volumeBtn'), function () { controller.toggleMute(); });
-      click(el('lockBtn'), lockControls);
-      click(el('unlockBtn'), unlockControls);
       click(el('fullscreenBtn'), function () { controller.toggleFullscreen(); });
       click(el('playerClose'), closePlayer);
       click(el('playerErrorClose'), closePlayer);
@@ -423,30 +380,33 @@ var PlayerUI = (function () {
       });
       click(el('settingsClose'), closeSettings);
       click(el('settingsBack'), function () { showPanel('main'); });
+      click(el('menuSubtitleToggle'), function () {
+        var s = controller.getState();
+        controller.setSubtitleEnabled(!s.subtitleEnabled);
+      });
       click(el('subtitleToggle'), function () {
         var s = controller.getState();
-        if (s.subtitleEnabled) controller.setSubtitleEnabled(false);
-        else if (s.subtitleLanguage) controller.setSubtitleLanguage(s.subtitleLanguage);
+        controller.setSubtitleEnabled(!s.subtitleEnabled);
       });
       click(el('rememberQuality'), function () {
         var s = controller.getState();
         controller.rememberQuality(!s.remembered);
       });
 
-      delegate(el('qualityList'), '.pv-option[data-quality-auto]', function () {
-        controller.setQualityAuto();
-      });
       delegate(el('qualityList'), '.pv-option[data-index]', function (node) {
-        var label = node.getAttribute('data-label');
-        var idx = Number(node.getAttribute('data-index'));
-        if (idx >= 0) controller.selectQuality(idx);
-        else if (label) controller.selectQuality('label:' + label);
+        controller.selectQuality(Number(node.getAttribute('data-index')));
       });
       delegate(el('audioList'), '.pv-option[data-index]', function (node) {
         controller.setAudioTrack(Number(node.getAttribute('data-index')));
       });
       delegate(el('subtitleLanguageList'), '.pv-option[data-code]', function (node) {
         controller.setSubtitleLanguage(node.getAttribute('data-code'));
+      });
+      delegate(el('subtitleChoiceList'), '.pv-option[data-choice-id]', function (node) {
+        controller.chooseSubtitle(node.getAttribute('data-choice-id'));
+      });
+      delegate(el('subtitleProviderList'), '.pv-option[data-id]', function (node) {
+        controller.setSubtitleProvider(node.getAttribute('data-id'));
       });
       delegate(el('subtitleSizeOptions'), '.pv-option[data-size]', function (node) {
         controller.setSubtitleSize(node.getAttribute('data-size'));
@@ -469,140 +429,33 @@ var PlayerUI = (function () {
 
       var timeline = el('timeline');
       if (timeline) {
-        var canSeekTimeline = function () { return !!controller.getState().seekable; };
         timeline.addEventListener('mousedown', function (e) {
-          if (!canSeekTimeline()) return;
           scrubbing = true; timelineSeek(e.clientX); timelinePreview(e.clientX); e.preventDefault();
         });
         window.addEventListener('mouseup', function () { scrubbing = false; });
         timeline.addEventListener('mousemove', function (e) {
-          if (!canSeekTimeline()) { show(el('timelinePreview'), false); return; }
           timelinePreview(e.clientX);
           if (scrubbing) timelineSeek(e.clientX);
         });
         timeline.addEventListener('mouseleave', function () { show(el('timelinePreview'), false); });
         timeline.addEventListener('touchstart', function (e) {
-          if (!canSeekTimeline()) return;
           if (e.touches && e.touches[0]) { timelineSeek(e.touches[0].clientX); timelinePreview(e.touches[0].clientX); }
         }, { passive: true });
         timeline.addEventListener('touchmove', function (e) {
-          if (!canSeekTimeline()) return;
           if (e.touches && e.touches[0]) { timelineSeek(e.touches[0].clientX); timelinePreview(e.touches[0].clientX); }
         }, { passive: true });
         timeline.addEventListener('touchend', function () { show(el('timelinePreview'), false); });
         timeline.addEventListener('keydown', function (e) {
-          if (!canSeekTimeline()) return;
           if (e.key === 'ArrowLeft') { controller.skip(-10); e.preventDefault(); }
           if (e.key === 'ArrowRight') { controller.skip(10); e.preventDefault(); }
         });
       }
 
-      function isUnlockTarget(target) {
-        var unlock = el('unlockBtn');
-        if (!unlock || !target) return false;
-        return target === unlock || (!!unlock.contains && unlock.contains(target));
-      }
-
-      function isLockedBlockedTarget(target) {
-        return locked && !isUnlockTarget(target);
-      }
-
-      if (stage) {
-        stage.addEventListener('click', function (e) {
-          if (!isLockedBlockedTarget(e.target)) return;
-          if (e.preventDefault) e.preventDefault();
-          if (e.stopPropagation) e.stopPropagation();
-        }, true);
-        stage.addEventListener('touchend', function (e) {
-          if (!isLockedBlockedTarget(e.target)) return;
-          if (e.preventDefault) e.preventDefault();
-          if (e.stopPropagation) e.stopPropagation();
-        }, { capture: true, passive: false });
-        stage.addEventListener('dblclick', function (e) {
-          if (!isLockedBlockedTarget(e.target)) return;
-          if (e.preventDefault) e.preventDefault();
-          if (e.stopPropagation) e.stopPropagation();
-        }, true);
-      }
-
-      function isInteractiveTarget(target) {
-        if (!target || !target.closest) return false;
-        return !!target.closest('button, input, select, textarea, a, .pv-settings, .pv-timeline, .pv-volume, [role="slider"], [data-open]');
-      }
-
-      var lastTap = { time: 0, x: 0, y: 0 };
-      var singleTapTimer = null;
-      function handleStageTap(clientX, clientY, target) {
-        if (locked || !stage || isInteractiveTarget(target)) return;
-        var rect = stage.getBoundingClientRect();
-        if (!rect || !rect.width) return;
-        var x = clientX - rect.left;
-        var y = clientY - rect.top;
-        var now = Date.now();
-        var dt = now - lastTap.time;
-        var dx = Math.abs(x - lastTap.x);
-        var dy = Math.abs(y - lastTap.y);
-        var isDouble = dt > 0 && dt < 320 && dx < 45 && dy < 45;
-        var ratio = x / rect.width;
-
-        if (isDouble) {
-          if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
-          lastTap.time = 0;
-          if (ratio < 0.35) {
-            if (controller.skip(-10) !== false) showSeekFeedback('back', 10);
-            showControls();
-          } else if (ratio > 0.65) {
-            if (controller.skip(10) !== false) showSeekFeedback('forward', 10);
-            showControls();
-          } else {
-            // center double tap: ignore to avoid accidental seek
-            showControls();
-          }
-          return;
-        }
-
-        lastTap = { time: now, x: x, y: y };
-        if (singleTapTimer) clearTimeout(singleTapTimer);
-        singleTapTimer = setTimeout(function () {
-          singleTapTimer = null;
-          // Single tap toggles controls visibility.
-          if (stage.classList.contains('controls-hidden')) showControls();
-          else hideControls();
-        }, 280);
-      }
-
-      if (stage) {
-        stage.addEventListener('touchend', function (e) {
-          if (locked || !e.changedTouches || !e.changedTouches[0]) return;
-          var t = e.changedTouches[0];
-          // Don't prevent default on interactive controls; for video area prevent ghost click/double-tap zoom.
-          if (!isInteractiveTarget(e.target)) {
-            if (e.cancelable) e.preventDefault();
-            handleStageTap(t.clientX, t.clientY, e.target);
-          }
-        }, { passive: false });
-        stage.addEventListener('dblclick', function (e) {
-          if (locked || isInteractiveTarget(e.target)) return;
-          e.preventDefault();
-          var rect = stage.getBoundingClientRect();
-          var ratio = rect.width ? (e.clientX - rect.left) / rect.width : 0.5;
-          if (ratio < 0.35) { if (controller.skip(-10) !== false) showSeekFeedback('back', 10); }
-          else if (ratio > 0.65) { if (controller.skip(10) !== false) showSeekFeedback('forward', 10); }
-          showControls();
-        });
-        stage.addEventListener('click', function (e) {
-          if (locked || isInteractiveTarget(e.target)) return;
-          // Mouse single click: let double-tap logic use dblclick on desktop; just show controls.
-          if (e.detail === 1) showControls();
-        });
-      }
-
       if (modal) {
-        modal.addEventListener('mousemove', function () { if (!locked) showControls(); });
-        modal.addEventListener('touchstart', function () { if (!locked) showControls(); }, { passive: true });
-        modal.addEventListener('mousedown', function () { if (!locked) showControls(); });
+        modal.addEventListener('mousemove', showControls);
+        modal.addEventListener('touchstart', showControls, { passive: true });
+        modal.addEventListener('mousedown', showControls);
         modal.addEventListener('click', function (e) {
-          if (locked) return;
           if (e.target === modal) closePlayer();
         });
       }
@@ -616,11 +469,7 @@ var PlayerUI = (function () {
 
     function click(node, fn) {
       if (!node) return;
-      node.addEventListener('click', function (e) {
-        if (e.preventDefault) e.preventDefault();
-        if (e.stopPropagation) e.stopPropagation();
-        fn(e);
-      });
+      node.addEventListener('click', function (e) { e.preventDefault(); fn(e); });
     }
 
     function delegate(root, selector, fn) {
@@ -660,16 +509,6 @@ var PlayerUI = (function () {
       if (!modal || !modal.classList.contains('active') || isTextField(e.target)) return;
       // Tizen/Smart TV Back key behaves like Escape.
       if (e.keyCode === 10009) e.key = 'Escape';
-
-      if (locked) {
-        if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          unlockControls();
-          showControls();
-        }
-        return;
-      }
-
       if (settingsOpen() && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         e.preventDefault();
         navigateMenu(e.key === 'ArrowDown' ? 1 : -1);

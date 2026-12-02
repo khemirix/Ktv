@@ -1,32 +1,34 @@
 /* Subtitle providers and native-track manager for the Khemirix TV player.
  *
- * The UI exposes exactly four subtitle languages. For each language, the
- * client searches providers in priority order and keeps the first valid result.
- * Provider names and file lists are never shown in the normal player UI.
+ * Providers are thin wrappers around the verified Showbox API routes. The
+ * server owns the real MySubs / subtitles.website / SubDL / Wyzie Subs /
+ * OpenSubtitles.com integrations and all credentials; the browser only picks
+ * a provider, a language, and one of the ranked results. The UI shows exactly
+ * four languages and never attaches a subtitle automatically.
  */
 var Subtitles = (function () {
   var TIMEOUT_MS = 15000;
   var SIZE_KEY = 'ktv_sub_size';
   var BG_KEY = 'ktv_sub_bg';
+  var PROVIDER_KEY = 'ktv_sub_provider';
   var LANG_KEY = 'ktv_sub_lang';
   var STYLE_ID = 'ktvSubtitleStyle';
 
   var LANGS = [
-    { code: 'ar', label: 'Arabic' },
-    { code: 'fr', label: 'French' },
-    { code: 'en', label: 'English' },
-    { code: 'pl', label: 'Polish' }
+    { code: 'ar', label: 'Arabic 🇸🇦' },
+    { code: 'fr', label: 'French 🇫🇷' },
+    { code: 'en', label: 'English 🇬🇧' },
+    { code: 'pl', label: 'Polish 🇵🇱' }
   ];
 
-  var PROVIDER_PRIORITY = ['mysubs', 'subtitles-website', 'subdl', 'wyzie', 'opensubtitles'];
-  var PROVIDER_LABELS = {
-    mysubs: 'MySubs',
-    'subtitles-website': 'subtitles.website',
-    subdl: 'SubDL',
-    wyzie: 'Wyzie Subs',
-    opensubtitles: 'OpenSubtitles.com'
-  };
-
+  var PROVIDERS = [
+    { id: 'auto', label: 'Auto (best available)' },
+    { id: 'mysubs', label: 'MySubs' },
+    { id: 'subtitles-website', label: 'subtitles.website' },
+    { id: 'subdl', label: 'SubDL' },
+    { id: 'wyzie', label: 'Wyzie Subs' },
+    { id: 'opensubtitles', label: 'OpenSubtitles.com' }
+  ];
   var SIZES = { small: '0.9rem', medium: '1.15rem', large: '1.45rem', xlarge: '1.8rem' };
   var BACKGROUNDS = { none: 'transparent', dark: 'rgba(0,0,0,.65)', solid: '#000' };
 
@@ -45,6 +47,10 @@ var Subtitles = (function () {
     try { localStorage.setItem(key, value); } catch (e) {}
   }
 
+  function validProvider(id) {
+    return PROVIDERS.some(function (p) { return p.id === id; });
+  }
+
   function validLanguage(code) {
     return LANGS.some(function (lang) { return lang.code === code; });
   }
@@ -56,6 +62,7 @@ var Subtitles = (function () {
     return code;
   }
 
+  // Applies cue styling with CSS variables so the UI only changes two values.
   function applyStyle() {
     var size = storageGet(SIZE_KEY, 'medium');
     var bg = storageGet(BG_KEY, 'dark');
@@ -108,7 +115,7 @@ var Subtitles = (function () {
   }
 
   function bestForLanguage(results, code, limit) {
-    var max = Math.max(1, Number(limit) || 1);
+    var max = Math.max(1, Number(limit) || 3);
     var items = Array.isArray(results) ? results : [];
     return items.filter(function (result) {
       return result && validLanguage(code) && result.lang === code && result.url;
@@ -124,11 +131,10 @@ var Subtitles = (function () {
       if (validLanguage(candidate)) code = candidate;
     }
     if (!code) return null;
-    var provider = raw.provider || '';
     return {
-      id: String(raw.id || (provider || '') + ':' + (raw.name || raw.release || raw.url || '')),
-      provider: provider,
-      providerLabel: raw.providerLabel || PROVIDER_LABELS[provider] || provider || '',
+      id: String(raw.id || (raw.provider || '') + ':' + (raw.name || raw.release || '')),
+      provider: raw.provider || '',
+      providerLabel: raw.providerLabel || raw.provider || '',
       name: raw.name || raw.release || languageLabel(code),
       release: raw.release || raw.name || '',
       lang: code,
@@ -153,8 +159,7 @@ var Subtitles = (function () {
       if (meta.season) q.set('season', String(meta.season));
       if (meta.episode) q.set('episode', String(meta.episode));
     }
-    var provider = (providerId && PROVIDER_LABELS[providerId]) ? providerId : 'auto';
-    q.set('provider', provider);
+    q.set('provider', validProvider(providerId) ? providerId : 'auto');
 
     var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var timer = controller ? setTimeout(function () { controller.abort(); }, TIMEOUT_MS) : null;
@@ -180,56 +185,6 @@ var Subtitles = (function () {
     });
   }
 
-  function searchProvider(meta, providerId) {
-    return search(meta, providerId).then(function (result) {
-      var byLang = {};
-      LANGS.forEach(function (lang) {
-        byLang[lang.code] = bestForLanguage(result.results, lang.code, 1)[0] || null;
-      });
-      return { provider: providerId, byLang: byLang, errors: result.errors || [] };
-    });
-  }
-
-  function resolveAllLanguages(meta, onProgress, isAlive) {
-    var resolved = {};
-    var pending = {};
-    LANGS.forEach(function (lang) {
-      resolved[lang.code] = null;
-      pending[lang.code] = true;
-    });
-
-    function report() {
-      if (onProgress) onProgress(resolved, pending);
-    }
-
-    report();
-    var chain = Promise.resolve();
-    PROVIDER_PRIORITY.forEach(function (providerId) {
-      chain = chain.then(function () {
-        if (isAlive && !isAlive()) return null;
-        var hasPending = LANGS.some(function (lang) { return pending[lang.code]; });
-        if (!hasPending) return null;
-        return searchProvider(meta, providerId).then(function (out) {
-          if (!out || (isAlive && !isAlive())) return;
-          LANGS.forEach(function (lang) {
-            if (!pending[lang.code]) return;
-            var hit = out.byLang[lang.code];
-            if (hit && hit.url) {
-              resolved[lang.code] = hit;
-              pending[lang.code] = false;
-            }
-          });
-          report();
-        });
-      });
-    });
-    return chain.then(function () {
-      LANGS.forEach(function (lang) { pending[lang.code] = false; });
-      report();
-      return { resolved: resolved, pending: pending };
-    });
-  }
-
   function attach(video, meta, onStatus, options) {
     options = options || {};
     var state = {
@@ -240,48 +195,35 @@ var Subtitles = (function () {
       token: 0,
       status: 'loading',
       name: '',
-      enabled: false,
-      activeCode: '',
-      resolved: {},
-      pending: {},
-      errors: []
+      enabled: options.enabled !== false,
+      provider: validProvider(options.provider) ? options.provider : storageGet(PROVIDER_KEY, 'auto'),
+      language: validLanguage(options.language) ? options.language : storageGet(LANG_KEY, 'ar'),
+      results: [],
+      languages: languagesFromResults([]),
+      choices: [],
+      selectedId: '',
+      subtitle: null
     };
-
-    LANGS.forEach(function (lang) {
-      state.resolved[lang.code] = null;
-      state.pending[lang.code] = true;
-    });
-
-    function getLanguageStates() {
-      return LANGS.map(function (lang) {
-        var subtitle = state.resolved[lang.code] || null;
-        return {
-          code: lang.code,
-          label: lang.label,
-          status: state.pending[lang.code] ? 'searching' : (subtitle ? 'ready' : 'unavailable'),
-          subtitle: subtitle,
-          active: state.activeCode === lang.code && !!subtitle
-        };
-      });
-    }
+    if (!validLanguage(state.language)) state.language = 'ar';
 
     function report(status, name) {
       state.status = status;
-      if (typeof name === 'string') state.name = name;
+      state.name = name || state.name;
       if (onStatus) {
         try {
           onStatus(status, state.name, {
-            languages: getLanguageStates(),
-            activeCode: state.activeCode,
-            enabled: state.enabled,
-            subtitle: state.activeCode ? state.resolved[state.activeCode] : null
+            languages: state.languages.slice(),
+            choices: state.choices.slice(),
+            selectedId: state.selectedId,
+            provider: state.provider,
+            language: state.language
           });
         } catch (e) {}
       }
     }
 
     function apply() {
-      if (!video || !video.textTracks) return;
+      if (!video.textTracks) return;
       for (var i = 0; i < video.textTracks.length; i++) {
         var active = state.enabled && state.track && video.textTracks[i] === state.track.track;
         try { video.textTracks[i].mode = active ? 'showing' : 'disabled'; } catch (e) {}
@@ -307,77 +249,73 @@ var Subtitles = (function () {
       state.track = track;
       track.addEventListener('load', apply);
       track.addEventListener('error', function () {
-        if (!state.alive) return;
-        state.enabled = false;
-        report('error', subtitle.name || '');
+        if (state.alive) report('none');
       });
       apply();
     }
 
-    function setActiveLanguage(code) {
-      if (!validLanguage(code)) return false;
-      if (state.pending[code]) return false;
-      var subtitle = state.resolved[code];
-      if (!subtitle) return false;
-
-      if (state.activeCode === code && state.enabled) {
-        state.enabled = false;
-        apply();
-        report('off', subtitle.name || '');
-        return true;
-      }
-
-      state.activeCode = code;
-      state.enabled = true;
-      state.name = subtitle.name || languageLabel(code);
-      storageSet(LANG_KEY, code);
-      createTrack(subtitle);
-      report('on', subtitle.name || languageLabel(code));
-      return true;
+    function load() {
+      var token = ++state.token;
+      state.name = '';
+      state.selectedId = '';
+      state.subtitle = null;
+      state.choices = [];
+      report('loading');
+      search(state.meta, state.provider).then(function (result) {
+        if (!state.alive || token !== state.token || state.video !== video) return;
+        state.results = result.results;
+        state.languages = result.languages;
+        // Step 1 only: expose language counts. The user must pick a language
+        // and then one of its best three subtitles before anything downloads.
+        state.choices = bestForLanguage(state.results, state.language, 3);
+        report('none');
+      });
     }
 
     function setEnabled(on) {
-      if (!state.activeCode || !state.resolved[state.activeCode]) {
-        state.enabled = false;
-        report('none', '');
-        return;
-      }
       state.enabled = !!on;
       apply();
-      var subtitle = state.resolved[state.activeCode];
-      report(state.enabled ? 'on' : 'off', subtitle ? subtitle.name : '');
+      report(state.enabled && state.subtitle ? 'on' : (state.subtitle ? 'off' : 'none'));
     }
 
-    function startSearch() {
-      var token = ++state.token;
-      state.status = 'loading';
-      report('loading', '');
-      resolveAllLanguages(state.meta, function (resolved, pending) {
-        if (!state.alive || token !== state.token) return;
-        state.resolved = resolved;
-        state.pending = pending;
-        var anyReady = LANGS.some(function (lang) { return !!resolved[lang.code]; });
-        var anyPending = LANGS.some(function (lang) { return !!pending[lang.code]; });
-        if (state.activeCode && state.enabled && resolved[state.activeCode]) {
-          report('on', resolved[state.activeCode].name || languageLabel(state.activeCode));
-        } else if (anyPending) {
-          report('loading', state.name);
-        } else if (anyReady || !anyReady) {
-          report(state.activeCode && !state.enabled ? 'off' : 'none', state.name);
-        }
-      }, function () { return state.alive && token === state.token; }).then(function () {
-        if (!state.alive || token !== state.token) return;
-        var anyPending = LANGS.some(function (lang) { return !!state.pending[lang.code]; });
-        if (!anyPending) {
-          if (state.activeCode && state.enabled && state.resolved[state.activeCode]) {
-            report('on', state.resolved[state.activeCode].name || languageLabel(state.activeCode));
-          } else {
-            report(state.activeCode && !state.enabled ? 'off' : 'none', state.name);
-          }
-        }
-      });
+    function setProvider(id) {
+      if (!validProvider(id) || id === state.provider) return;
+      state.provider = id;
+      storageSet(PROVIDER_KEY, id);
+      detachTrack();
+      load();
     }
 
+    function setLanguage(code) {
+      if (!validLanguage(code)) return false;
+      state.language = code;
+      storageSet(LANG_KEY, code);
+      state.choices = bestForLanguage(state.results, code, 3);
+      detachTrack();
+      state.subtitle = null;
+      state.selectedId = '';
+      state.name = '';
+      report('none');
+      return true;
+    }
+
+    function selectSubtitle(id) {
+      var chosen = null;
+      for (var i = 0; i < state.results.length; i++) {
+        if (String(state.results[i].id) === String(id)) { chosen = state.results[i]; break; }
+      }
+      if (!chosen || !chosen.url) return false;
+      createTrack(chosen);
+      state.subtitle = chosen;
+      state.selectedId = String(chosen.id);
+      state.language = chosen.lang;
+      storageSet(LANG_KEY, chosen.lang);
+      report(state.enabled ? 'on' : 'off', chosen.name);
+      return true;
+    }
+
+    // Re-apply cue modes after a quality/source change. Reactivating the text
+    // track forces the browser to re-read the cues against the new timeline.
     function resync() {
       if (!state.track || !video.textTracks) return;
       for (var i = 0; i < video.textTracks.length; i++) {
@@ -398,10 +336,13 @@ var Subtitles = (function () {
       return {
         status: state.status,
         enabled: state.enabled,
-        activeCode: state.activeCode,
+        provider: state.provider,
+        language: state.language,
+        languages: state.languages.slice(),
+        choices: state.choices.slice(),
+        selectedId: state.selectedId,
         name: state.name,
-        languages: getLanguageStates(),
-        subtitle: state.activeCode ? state.resolved[state.activeCode] : null
+        subtitle: state.subtitle
       };
     }
 
@@ -409,24 +350,20 @@ var Subtitles = (function () {
       state.alive = false;
       state.token += 1;
       detachTrack();
-      state.activeCode = '';
-      state.enabled = false;
-      state.name = '';
-      LANGS.forEach(function (lang) {
-        state.resolved[lang.code] = null;
-        state.pending[lang.code] = false;
-      });
+      state.subtitle = null;
+      state.results = [];
+      state.languages = languagesFromResults([]);
+      state.choices = [];
     }
 
     applyStyle();
-    startSearch();
+    load();
 
     return {
       setEnabled: setEnabled,
-      setLanguage: setActiveLanguage,
-      selectLanguage: setActiveLanguage,
-      setProvider: function () { return false; },
-      selectSubtitle: function () { return false; },
+      setProvider: setProvider,
+      setLanguage: setLanguage,
+      selectSubtitle: selectSubtitle,
       setSize: function (size) { if (SIZES[size]) { storageSet(SIZE_KEY, size); applyStyle(); } },
       setBackground: function (bg) { if (BACKGROUNDS[bg]) { storageSet(BG_KEY, bg); applyStyle(); } },
       resync: resync,
@@ -441,16 +378,14 @@ var Subtitles = (function () {
   return {
     attach: attach,
     search: search,
-    searchProvider: searchProvider,
-    resolveAllLanguages: resolveAllLanguages,
     applyStyle: applyStyle,
     languagesOf: languagesOf,
     languagesFromResults: languagesFromResults,
     bestForLanguage: bestForLanguage,
     languages: LANGS.slice(),
-    providers: PROVIDER_PRIORITY.slice().map(function (id) { return { id: id, label: PROVIDER_LABELS[id] }; }),
+    providers: PROVIDERS.slice(),
     sizes: Object.keys(SIZES),
     backgrounds: Object.keys(BACKGROUNDS),
-    keys: { size: SIZE_KEY, background: BG_KEY, language: LANG_KEY }
+    keys: { size: SIZE_KEY, background: BG_KEY, provider: PROVIDER_KEY, language: LANG_KEY }
   };
 })();
