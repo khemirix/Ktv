@@ -69,9 +69,9 @@ Same as Android Chrome. Firefox supports MSE and should use HLS.js for `.m3u8` l
 
 The deployed player uses a custom HTML5 UI (`css/player.css`, `js/player-ui.js`) on top of `PlayerController`. There are no native `controls`.
 
-- Mouse/touch: click the timeline to seek; hover for a time preview; drag the volume slider; large buttons for play/pause, ±10 s, mute, fullscreen, subtitles, and settings.
+- Mouse/touch: click the timeline to seek; hover for a time preview; drag the volume slider; large buttons for play/pause, ±10 s, mute, fullscreen, subtitles, and settings. Floating ±10 s buttons sit over the left and right sides of the video for quick seeking.
 - Keyboard/TV: `Space` play/pause, `←`/`→` seek 10 s, `↑`/`↓` volume, `M` mute, `F` fullscreen, `Escape` closes menus first, then the player. Text inputs are ignored. Settings rows/options are focusable, support Enter/OK, and arrow keys move focus inside the open panel.
-- Controls fade out after ~3 s while playing, return on pointer/keyboard/touch activity, and stay visible when paused or while a settings panel is open.
+- Controls stay visible for 5 s after playback starts, fade out only while actually playing, return on pointer/keyboard/touch activity, and stay visible when paused, buffering, seeking, dragging the timeline/volume, or while a settings panel or lock overlay is open.
 - The gear menu has Quality, Subtitles, subtitle language/provider/size/background, and Playback speed. **Audio & Languages** appears only when the playback adapter reports more than one real selectable track (hls.js `AUDIO_TRACKS_UPDATED` / `AUDIO_TRACK_SWITCHED` / `hls.audioTracks`, or native `video.audioTracks`). Direct MP4 with no metadata never shows the row and never invents languages.
 
 ## Subtitle providers

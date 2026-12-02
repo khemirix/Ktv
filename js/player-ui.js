@@ -24,20 +24,38 @@ var PlayerUI = (function () {
 
   function create(controller, options) {
     options = options || {};
+    var HIDE_DELAY_MS = 5000;
     var modal = el('playerModal');
     var stage = el('playerStage');
     var settings = el('settingsMenu');
     var hideTimer = null;
+    var hideToken = 0;
     var currentPanel = 'main';
     var lastLinkKey = '';
     var lastAudioKey = '';
     var lastLanguageKey = '';
     var lastSpeedKey = '';
     var scrubbing = false;
+    var interacting = false;
+    var stageTapWasHidden = false;
     var locked = false;
 
     function settingsOpen() {
       return !!(settings && !settings.hidden);
+    }
+
+    function clearHideTimer() {
+      hideToken += 1;
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+    }
+
+    function shouldAutoHide() {
+      if (locked || interacting || scrubbing || settingsOpen()) return false;
+      var s = controller.getState();
+      return s.status === 'playing' && !s.autoplayBlocked;
     }
 
     function open() {
@@ -56,19 +74,33 @@ var PlayerUI = (function () {
     }
 
     function hideControls() {
-      if (locked || !stage || settingsOpen()) return;
-      var s = controller.getState();
-      if (s.status === 'playing' || s.status === 'buffering') stage.classList.add('controls-hidden');
+      if (!stage || !shouldAutoHide()) return;
+      clearHideTimer();
+      stage.classList.add('controls-hidden');
     }
 
     function showControls() {
       if (locked) return;
       if (stage) stage.classList.remove('controls-hidden');
-      if (hideTimer) clearTimeout(hideTimer);
-      var s = controller.getState();
-      if ((s.status === 'playing' || s.status === 'buffering') && !settingsOpen()) {
-        hideTimer = setTimeout(hideControls, 3200);
-      }
+      clearHideTimer();
+      if (!shouldAutoHide()) return;
+      var token = hideToken;
+      hideTimer = setTimeout(function () {
+        hideTimer = null;
+        if (token !== hideToken) return;
+        hideControls();
+      }, HIDE_DELAY_MS);
+    }
+
+    function beginInteraction() {
+      interacting = true;
+      showControls();
+    }
+
+    function endInteraction() {
+      if (!interacting) return;
+      interacting = false;
+      showControls();
     }
 
     function openSettings(panel) {
@@ -87,6 +119,7 @@ var PlayerUI = (function () {
       settings.hidden = true;
       currentPanel = 'main';
       showPanel('main');
+      if (modal && modal.classList.contains('active') && !locked) showControls();
     }
 
     function showPanel(panel) {
@@ -118,6 +151,7 @@ var PlayerUI = (function () {
     function lockControls() {
       if (locked) return;
       locked = true;
+      clearHideTimer();
       closeSettings();
       if (stage) {
         stage.classList.add('is-locked');
@@ -140,6 +174,7 @@ var PlayerUI = (function () {
       if (lockBtn && lockBtn.focus && modal && modal.classList.contains('active')) {
         try { lockBtn.focus(); } catch (e) {}
       }
+      if (modal && modal.classList.contains('active')) showControls();
     }
 
     function renderQuality(s) {
@@ -352,12 +387,13 @@ var PlayerUI = (function () {
       }
 
       var seekDisabled = !s.seekable;
-      [el('skipBackBtn'), el('skipForwardBtn'), el('timeline')].forEach(function (node) {
+      [el('skipBackBtn'), el('skipForwardBtn'), el('floatSkipBackBtn'), el('floatSkipForwardBtn'), el('timeline')].forEach(function (node) {
         if (!node) return;
         node.disabled = !!seekDisabled;
         node.setAttribute('aria-disabled', seekDisabled ? 'true' : 'false');
         if (seekDisabled) node.classList.add('is-disabled'); else node.classList.remove('is-disabled');
       });
+      show(el('floatingSeek'), !seekDisabled);
 
       setIcon(el('volumeBtn'), s.muted || s.volume === 0 ? 'volume-xmark' : 'volume-up');
       if (el('volumeSlider') && document.activeElement !== el('volumeSlider')) {
@@ -408,10 +444,18 @@ var PlayerUI = (function () {
     }
 
     function bind() {
+      function skipBy(delta, direction) {
+        if (locked) return;
+        if (controller.skip(delta) !== false) showSeekFeedback(direction, 10);
+        showControls();
+      }
+
       click(el('playPauseBtn'), function () { controller.togglePlay(); });
       click(el('centerPlayBtn'), function () { controller.togglePlay(); });
-      click(el('skipBackBtn'), function (e) { if (e && e.stopPropagation) e.stopPropagation(); if (controller.skip(-10) !== false) showSeekFeedback('back', 10); });
-      click(el('skipForwardBtn'), function (e) { if (e && e.stopPropagation) e.stopPropagation(); if (controller.skip(10) !== false) showSeekFeedback('forward', 10); });
+      click(el('skipBackBtn'), function () { skipBy(-10, 'back'); });
+      click(el('skipForwardBtn'), function () { skipBy(10, 'forward'); });
+      click(el('floatSkipBackBtn'), function () { skipBy(-10, 'back'); });
+      click(el('floatSkipForwardBtn'), function () { skipBy(10, 'forward'); });
       click(el('volumeBtn'), function () { controller.toggleMute(); });
       click(el('lockBtn'), lockControls);
       click(el('unlockBtn'), unlockControls);
@@ -464,7 +508,10 @@ var PlayerUI = (function () {
       var volume = el('volumeSlider');
       if (volume) {
         volume.addEventListener('input', function () { controller.setVolume(volume.value); });
-        volume.addEventListener('change', function () { controller.setVolume(volume.value); });
+        volume.addEventListener('change', function () { controller.setVolume(volume.value); endInteraction(); });
+        volume.addEventListener('mousedown', beginInteraction);
+        volume.addEventListener('touchstart', beginInteraction, { passive: true });
+        volume.addEventListener('pointerdown', beginInteraction);
       }
 
       var timeline = el('timeline');
@@ -472,9 +519,9 @@ var PlayerUI = (function () {
         var canSeekTimeline = function () { return !!controller.getState().seekable; };
         timeline.addEventListener('mousedown', function (e) {
           if (!canSeekTimeline()) return;
-          scrubbing = true; timelineSeek(e.clientX); timelinePreview(e.clientX); e.preventDefault();
+          scrubbing = true; beginInteraction();
+          timelineSeek(e.clientX); timelinePreview(e.clientX); e.preventDefault();
         });
-        window.addEventListener('mouseup', function () { scrubbing = false; });
         timeline.addEventListener('mousemove', function (e) {
           if (!canSeekTimeline()) { show(el('timelinePreview'), false); return; }
           timelinePreview(e.clientX);
@@ -483,19 +530,28 @@ var PlayerUI = (function () {
         timeline.addEventListener('mouseleave', function () { show(el('timelinePreview'), false); });
         timeline.addEventListener('touchstart', function (e) {
           if (!canSeekTimeline()) return;
+          scrubbing = true; beginInteraction();
           if (e.touches && e.touches[0]) { timelineSeek(e.touches[0].clientX); timelinePreview(e.touches[0].clientX); }
         }, { passive: true });
         timeline.addEventListener('touchmove', function (e) {
           if (!canSeekTimeline()) return;
           if (e.touches && e.touches[0]) { timelineSeek(e.touches[0].clientX); timelinePreview(e.touches[0].clientX); }
         }, { passive: true });
-        timeline.addEventListener('touchend', function () { show(el('timelinePreview'), false); });
         timeline.addEventListener('keydown', function (e) {
           if (!canSeekTimeline()) return;
           if (e.key === 'ArrowLeft') { controller.skip(-10); e.preventDefault(); }
           if (e.key === 'ArrowRight') { controller.skip(10); e.preventDefault(); }
         });
       }
+
+      function endTimelineInteraction() {
+        scrubbing = false;
+        show(el('timelinePreview'), false);
+        endInteraction();
+      }
+      window.addEventListener('mouseup', endTimelineInteraction);
+      window.addEventListener('touchend', endTimelineInteraction);
+      window.addEventListener('touchcancel', endTimelineInteraction);
 
       function isUnlockTarget(target) {
         var unlock = el('unlockBtn');
@@ -528,6 +584,14 @@ var PlayerUI = (function () {
       function isInteractiveTarget(target) {
         if (!target || !target.closest) return false;
         return !!target.closest('button, input, select, textarea, a, .pv-settings, .pv-timeline, .pv-volume, [role="slider"], [data-open]');
+      }
+
+      // Record visibility before the modal-level touchstart shows the controls,
+      // otherwise a reveal tap would be treated as "hide" on touchend.
+      if (stage) {
+        stage.addEventListener('touchstart', function () {
+          stageTapWasHidden = stage.classList.contains('controls-hidden');
+        }, { passive: true });
       }
 
       var lastTap = { time: 0, x: 0, y: 0 };
@@ -565,8 +629,8 @@ var PlayerUI = (function () {
         if (singleTapTimer) clearTimeout(singleTapTimer);
         singleTapTimer = setTimeout(function () {
           singleTapTimer = null;
-          // Single tap toggles controls visibility.
-          if (stage.classList.contains('controls-hidden')) showControls();
+          // Single tap toggles controls visibility based on the state at touchstart.
+          if (stageTapWasHidden) showControls();
           else hideControls();
         }, 280);
       }
@@ -619,6 +683,7 @@ var PlayerUI = (function () {
       node.addEventListener('click', function (e) {
         if (e.preventDefault) e.preventDefault();
         if (e.stopPropagation) e.stopPropagation();
+        if (!locked) showControls();
         fn(e);
       });
     }
