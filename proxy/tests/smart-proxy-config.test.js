@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const path = require('node:path');
 
 const CONFIG = path.resolve(__dirname, '../../js/smart-proxy-config.js');
-const PRIMARY = 'https://ktv-nu.vercel.app';
+const PRIMARY = 'https://showbox-api-1.onrender.com';
 const FALLBACK = 'https://ktv-86d0f.containers.snapdeploy.app';
 
 function loadConfig(win) {
