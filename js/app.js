@@ -267,6 +267,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
       String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0') + '…';
     try {
       var links = await Resolver.resolveEpisode({
+        tmdbId: _tvContext.tmdbId,
         title: _tvContext.title,
         year: _tvContext.year,
         season: season,
@@ -315,7 +316,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
         }
 
         var links = await Resolver.resolveEpisode({
-          title: title, year: year, season: season, episode: episode
+          tmdbId: item.id, title: title, year: year, season: season, episode: episode
         });
         await playLinks(links, title + ' · S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0'), {
           type: 'tv', tmdbId: item.id, season: season, episode: episode
@@ -326,7 +327,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     } else {
       document.getElementById('episodePanel').hidden = true;
       try {
-        var movieLinks = await Resolver.resolveMovie({ title: title, year: year });
+        var movieLinks = await Resolver.resolveMovie({ tmdbId: item.id, title: title, year: year });
         await playLinks(movieLinks, title, { type: 'movie', tmdbId: item.id });
       } catch (err) {
         showPlaybackError(err.message || 'Movie not found');
