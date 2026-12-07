@@ -1,7 +1,7 @@
 ﻿var Resolver = (function () {
   // KTV Stream Resolver API (Render). Change this to your deployed URL.
   // You can also override at runtime: localStorage.setItem('ktv_stream_api', 'https://your-app.onrender.com')
-  var DEFAULT_API_BASE = 'https://ktv-stream-resolver.onrender.com';
+  var DEFAULT_API_BASE = 'https://api-khemirix.onrender.com';
   var TIMEOUT_MS = 15000; // per request
   var POLL_MS = 2000;
   var MAX_WAIT_MS = 180000; // total wait for Render cold start + challenge
