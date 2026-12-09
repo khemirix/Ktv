@@ -51,7 +51,8 @@ var Resolver = (function () {
   async function searchTitle(title, year, type) {
     var data = await fetchJSON(
       '/api/search?type=' + encodeURIComponent(type) +
-      '&title=' + encodeURIComponent(title)
+      '&title=' + encodeURIComponent(title) +
+      '&year=' + encodeURIComponent(year || '')
     );
     var results = (data && data.list)
       ? data.list
