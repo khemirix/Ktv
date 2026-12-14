@@ -60,7 +60,25 @@ var TunisiaMSE = (function () {
     return id ? DIRECT_ORIGIN + '/watch/' + id : '';
   }
 
+  /* Tunisia-only: js/tunisia-worker-config.js resolves the optional Worker
+   * URL into this global. No URL is hardcoded here. */
+  function workerBaseUrl() {
+    try {
+      var value = String(window.KTV_TUNISIA_WORKER_URL || '').trim().replace(/\/+$/, '');
+      if (!value) return '';
+      var parsed = new URL(value, window.location.href);
+      var loopback = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(parsed.hostname);
+      if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) return '';
+      return parsed.href.replace(/\/+$/, '');
+    } catch (e) {
+      return '';
+    }
+  }
+
   function getApiOverride() {
+    /* The Worker is the normal Tunisia playback path when configured. */
+    var worker = workerBaseUrl();
+    if (worker) return worker;
     var value = '';
     try {
       if (window.__TUNISIA_API_BASE__) value = String(window.__TUNISIA_API_BASE__);
@@ -136,11 +154,26 @@ var TunisiaMSE = (function () {
     );
   }
 
-  function friendlyError(err) {
+  function friendlyError(err, source, workerMode) {
     var message = (err && err.message) || String(err || 'Playback failed.');
+    var http = /HTTP\s+(\d{3})/i.exec(message);
+    if (http) {
+      var status = Number(http[1]);
+      if (status === 403) return 'The stream proxy refused this request (HTTP 403).';
+      if (status === 404) return 'This movie or stream part is unavailable (HTTP 404).';
+      if (status === 429) return 'The stream server is rate limiting requests. Try again shortly (HTTP 429).';
+      if (status >= 500) return 'The stream server is temporarily unavailable (HTTP ' + status + ').';
+      return 'The stream request failed (HTTP ' + status + ').';
+    }
+    if (/FRAGMENT_SIGNING_KEY|not configured/i.test(message)) {
+      return 'The Tunisia streaming Worker is not configured yet. See the deployment instructions.';
+    }
     if (/Failed to fetch|NetworkError|Load failed/i.test(message)) {
+      if (workerMode) {
+        return 'Could not reach the Tunisia streaming Worker. Check the Worker URL and deployment.'
+          + (source ? ' Open the source player for this title: ' + source : '');
+      }
       if (window.__TUNISIA_LAST_CORS__) {
-        var source = window.__TUNISIA_LAST_SOURCE__ || '';
         return 'The stream API blocked this browser request (CORS). The catalog still works, '
           + 'but this origin cannot read the stream.'
           + (source ? ' Open the source player for this title: ' + source : '');
@@ -193,6 +226,7 @@ var TunisiaMSE = (function () {
       playAttempted: false,
       lastError: '',
       corsBlocked: false,
+      workerMode: false,
       sourceOpenTimer: null,
       decryptionKey: null,
       keyPromise: null,
@@ -201,6 +235,10 @@ var TunisiaMSE = (function () {
       lastSeekTarget: null,
       lastStatus: ''
     };
+
+    function friendly(err) {
+      return friendlyError(err, state.sourcePage, state.workerMode);
+    }
 
     function reportStatus(kind) {
       state.lastStatus = kind || '';
@@ -212,6 +250,11 @@ var TunisiaMSE = (function () {
     function reportError(message, fatal) {
       if (!state.active && !fatal) return;
       state.lastError = message || 'Playback failed.';
+      /* Always expose the original source player as a Tunisia-only fallback
+       * when streaming fails for any reason. */
+      if (fatal && state.sourcePage && state.lastError.indexOf(state.sourcePage) === -1) {
+        state.lastError += ' Open the source player for this title: ' + state.sourcePage;
+      }
       if (fatal) {
         state.active = false;
         state.generation += 1;
@@ -818,7 +861,7 @@ var TunisiaMSE = (function () {
       state.playAttempted = true;
       if (state.autoplay) safePlay();
       runPump(generation, state.nextIndex).catch(function (err) {
-        if (generation === state.generation) reportError(friendlyError(err), true);
+        if (generation === state.generation) reportError(friendly(err), true);
       });
     }
 
@@ -836,7 +879,7 @@ var TunisiaMSE = (function () {
         var bufferedGeneration = state.generation + 1;
         state.generation = bufferedGeneration;
         runPump(bufferedGeneration, state.nextIndex).catch(function (err) {
-          if (bufferedGeneration === state.generation) reportError(friendlyError(err), true);
+          if (bufferedGeneration === state.generation) reportError(friendly(err), true);
         });
         return;
       }
@@ -846,7 +889,7 @@ var TunisiaMSE = (function () {
       var generation = state.generation + 1;
       state.generation = generation;
       runSeek(generation, target).catch(function (err) {
-        if (generation === state.generation) reportError(friendlyError(err), true);
+        if (generation === state.generation) reportError(friendly(err), true);
       }).then(function () {
         state.selecting = false;
       });
@@ -961,7 +1004,7 @@ var TunisiaMSE = (function () {
             var generation = state.generation + 1;
             state.generation = generation;
             runPump(generation, state.nextIndex).catch(function (err) {
-              if (generation === state.generation) reportError(friendlyError(err), true);
+              if (generation === state.generation) reportError(friendly(err), true);
             });
           })().then(resolve, reject);
         });
@@ -990,6 +1033,7 @@ var TunisiaMSE = (function () {
       resetPipeline();
       state.url = url || '';
       state.id = parseWatchId(state.url);
+      state.workerMode = !!workerBaseUrl();
       state.apiRoot = state.id ? apiRootFor(state.id) : '';
       state.sourcePage = sourcePageFor(state.url);
       state.autoplay = options.autoplay !== false;
@@ -1005,7 +1049,7 @@ var TunisiaMSE = (function () {
       window.__TUNISIA_LAST_SOURCE__ = state.sourcePage;
       start(token).catch(function (err) {
         if (token !== state.token || !state.active) return;
-        reportError(friendlyError(err), true);
+        reportError(friendly(err), true);
       });
     }
 
@@ -1030,7 +1074,7 @@ var TunisiaMSE = (function () {
       var generation = state.generation + 1;
       state.generation = generation;
       runPump(generation, state.nextIndex).catch(function (err) {
-        if (generation === state.generation) reportError(friendlyError(err), true);
+        if (generation === state.generation) reportError(friendly(err), true);
       });
     }
 

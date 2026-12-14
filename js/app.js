@@ -128,6 +128,28 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   window.KtvPlayer = player;
   window.KtvPlayerUI = playerUi;
 
+  // Tunisia-only fallback link. It is added only while a Tunisia title is
+  // active and only to the error panel; no other playback path is affected.
+  if (window.Tunisia) {
+    player.on('statechange', function (state) {
+      if (!state || state.status !== 'error' || !Tunisia.isActive()) return;
+      var item = Tunisia.activeItem();
+      var source = item && item.stream;
+      var box = document.getElementById('playerErrorMsg');
+      if (!source || !box || box.querySelector('a[data-tunisia-source]')) return;
+      var link = document.createElement('a');
+      link.href = source;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Open source player for this title';
+      link.setAttribute('data-tunisia-source', '1');
+      link.style.display = 'block';
+      link.style.marginTop = '10px';
+      link.style.color = '#7dd3fc';
+      box.appendChild(link);
+    });
+  }
+
   // TMDB enrichment finishes after the first Tunisia render. Refresh that rail
   // only, and never disturb another tab or an active search.
   if (window.Tunisia) {
