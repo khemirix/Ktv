@@ -263,8 +263,18 @@ The Khemirix website itself was **not** deployed by this work.
 
 - `eeee0f3` — `feat: add dedicated Tunisia Movies streaming Worker`
 - `af81f01` — `feat: route Tunisia Movies playback through configurable Worker`
-- Report commit: this commit (`docs: add Tunisia Worker implementation report`)
-- Push verification:pending
+- Report added in `56a27969da90f2bd9c895dcd438127200ec085f7`
+  (`docs: add Tunisia Worker implementation report`); the push verification
+  below was added in a follow-up docs commit.
+- Push: `git push origin main-ktv` completed successfully (non-force).
+  `git ls-remote origin refs/heads/main-ktv` returned
+  `56a27969da90f2bd9c895dcd438127200ec085f7` after the push. The existing
+  checkpoint branch/tag were re-verified unchanged:
+  - `304887a24428c5841669c288af3175932f04d7ab`
+    `refs/heads/checkpoint/before-tunisia-movies`
+  - `0b12542457d610dca81a38ed0ed21b4212879f33`
+    `refs/tags/before-tunisia-movies`
+- Working tree clean after the push (`git status --porcelain` empty).
 
 ## Confirmation
 
