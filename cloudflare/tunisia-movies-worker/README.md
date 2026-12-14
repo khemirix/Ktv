@@ -126,10 +126,17 @@ allowlist. The Khemirix website is **not** deployed by this project.
    `window.KTV_TUNISIA_WORKER_URL_OVERRIDE` set before the config script;
 3. `<meta name="ktv-tunisia-worker" content="https://<worker-host>">`.
 
-No worker URL is hardcoded in the repository. If none is set, playback keeps
-the previous direct TunReplay behavior and shows the source-player link on
-failure. For a static deploy, add the meta tag; for dynamic hosting, set the
-global before the config script, e.g.:
+The production base URL is configured once, through the meta tag in
+`index.html`:
+
+```html
+<meta name="ktv-tunisia-worker" content="https://ktv.aymen-ntfx2.workers.dev">
+```
+
+It contains no secret. Query and global values are only explicit overrides,
+not competing configured URLs. If none is set, playback keeps the previous
+direct TunReplay behavior and shows the source-player link on failure. For
+dynamic hosting, the global can be set before the config script instead, e.g.:
 
 ```html
 <script>window.__KTV_TUNISIA_WORKER_URL__ = 'https://ktv-tunisia-movies.<account>.workers.dev';</script>
