@@ -1,0 +1,14 @@
+name = "ktv-tunisia-movies"
+main = "src/index.js"
+compatibility_date = "2026-12-14"
+workers_dev = true
+
+# Production origins only. Development origins are opt-in via ALLOW_DEV_ORIGINS.
+# FRAGMENT_SIGNING_KEY is a Secret, never a plain [vars] entry:
+#   wrangler secret put FRAGMENT_SIGNING_KEY
+[vars]
+ALLOWED_ORIGINS = "https://khemirix.com,https://www.khemirix.com"
+ALLOW_DEV_ORIGINS = "false"
+
+# No observability/log push is enabled: this proxy must not log stream URLs or
+# sensitive headers. Do not add bindings here; the Worker is stateless.

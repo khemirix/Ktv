@@ -1,0 +1,4 @@
+# Copy to .dev.vars before `npm run dev`.
+# Generate a value with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+FRAGMENT_SIGNING_KEY=replace-with-a-long-random-local-only-key
+ALLOW_DEV_ORIGINS=true
