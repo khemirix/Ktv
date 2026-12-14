@@ -252,5 +252,16 @@ modify Live TV/proxy, or claim playback until step 5 succeeds.
 - Expected baseline `2bf39c9fe3da83cdb01d5d42ad1d2f5ec68bf387`: verified.
 - `33b6373` — `config: point Tunisia Movies at deployed Worker URL`; pushed
   normally to `origin/main-ktv`.
-- This report was added in a follow-up docs commit; push verification is
-  recorded below after that commit.
+- `4a4cafb3566316100f4f990386832f1f0cf9bf58` —
+  `docs: record Tunisia Worker production verification`; pushed normally.
+  `git ls-remote origin refs/heads/main-ktv` returned this commit immediately
+  after that push. The final push-verification wording was added in a
+  follow-up docs commit.
+- Final push status: completed normally to `origin/main-ktv`, with no force
+  push and no merge into `Cre`.
+- Checkpoint refs re-verified unchanged:
+  - `304887a24428c5841669c288af3175932f04d7ab`
+    `refs/heads/checkpoint/before-tunisia-movies`
+  - `0b12542457d610dca81a38ed0ed21b4212879f33`
+    `refs/tags/before-tunisia-movies`
+- Working tree clean after the final push (`git status --porcelain` empty).
