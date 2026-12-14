@@ -68,6 +68,35 @@ var TMDB = (function () {
     return collection(data, null, null);
   }
 
+  // Movie-only search that keeps the original title. The Tunisia catalog uses
+  // this to match English names first and Arabic original titles as a fallback.
+  async function searchMovies(query) {
+    if (!query) return { results: [] };
+    var data = await fetchJSON('/search/movie', {
+      query: query,
+      language: 'en-US',
+      include_adult: false,
+      page: 1
+    });
+    var results = (data && data.results) ? data.results.map(function (m) {
+      return {
+        id: m.id,
+        title: m.title || '',
+        original_title: m.original_title || '',
+        original_language: m.original_language || '',
+        poster_path: m.poster_path || '',
+        backdrop_path: m.backdrop_path || '',
+        overview: m.overview || '',
+        release_date: m.release_date || '',
+        vote_average: m.vote_average || 0,
+        vote_count: m.vote_count || 0,
+        popularity: m.popularity || 0,
+        media_type: 'movie'
+      };
+    }) : [];
+    return { results: results };
+  }
+
   async function getMovieById(id) {
     if (!id) return null;
     try {
@@ -247,6 +276,7 @@ var TMDB = (function () {
     IMG: IMG,
     IMG_HD: IMG_HD,
     search: search,
+    searchMovies: searchMovies,
     getById: getById,
     getEpisode: getEpisode,
     getSeason: getSeason,

@@ -14,7 +14,9 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   var searchInput = document.getElementById('searchInput');
 
   var params = new URLSearchParams(window.location.search);
-  var currentTab = params.get('tab') === 'tv' ? 'tv' : 'movies';
+  var requestedTab = params.get('tab');
+  var currentTab = requestedTab === 'tv' ? 'tv'
+    : (requestedTab === 'tunisia' ? 'tunisia' : 'movies');
 
   var _imdbCache = {};        // tmdbId -> imdbId
   var _tvContext = null;      // active series context for the player panel
@@ -126,6 +128,16 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   window.KtvPlayer = player;
   window.KtvPlayerUI = playerUi;
 
+  // TMDB enrichment finishes after the first Tunisia render. Refresh that rail
+  // only, and never disturb another tab or an active search.
+  if (window.Tunisia) {
+    Tunisia.onUpdate(function () {
+      if (currentTab !== 'tunisia' || _searchState.query) return;
+      var items = Tunisia.items();
+      if (items.length) renderTunisiaItems(items);
+    });
+  }
+
   function showPlaybackError(message) {
     player.showError(message);
   }
@@ -137,6 +149,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
 
   function closePlayer() {
     player.close();
+    if (window.Tunisia) Tunisia.endPlayback();
     playerUi.close();
     _tvContext = null;
     updateBodyLock();
@@ -288,6 +301,27 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     var title = item.title || item.name || 'Unknown';
     var year = yearOf(item);
 
+    if (type === 'tunisia') {
+      if (!item.stream) {
+        showPlaybackError('This Tunisia title has no stream URL.');
+        return;
+      }
+      document.getElementById('playerLoadingTitle').textContent = 'Loading "' + title + '"…';
+      document.getElementById('episodePanel').hidden = true;
+      try {
+        Tunisia.beginPlayback(item);
+        var started = await playLinks([{ url: item.stream, quality: 'Auto (MSE)' }], title, {
+          type: 'movie', tmdbId: item.tmdbId || null
+        });
+        if (!started) Tunisia.endPlayback();
+      } catch (err) {
+        Tunisia.endPlayback();
+        showPlaybackError(err.message || 'This stream could not be started.');
+      }
+      return;
+    }
+
+    if (window.Tunisia && Tunisia.isActive()) Tunisia.endPlayback();
     document.getElementById('playerLoadingTitle').textContent = 'Loading "' + title + '"…';
     document.getElementById('episodePanel').hidden = true;
     openModal();
@@ -406,6 +440,35 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   async function openDetails(key, type) {
     var item = _cardItems[key];
     if (!item) return;
+
+    if (type === 'tunisia') {
+      var tToken = ++_detailsToken;
+      var tModal = document.getElementById('detailsModal');
+      populateDetails(item, null, 'movie');
+      document.getElementById('detailsEpisodeList').innerHTML = '';
+      tModal.hidden = false;
+      _detailsContext = { key: key, type: 'tunisia', item: item, details: null, season: null, episodes: [] };
+      updateBodyLock();
+
+      if (item.tmdbId) {
+        try {
+          var tDetails = await TMDB.getById(item.tmdbId, 'movie');
+          if (tToken !== _detailsToken || !_detailsContext || _detailsContext.type !== 'tunisia') return;
+          if (tDetails) {
+            _detailsContext.details = tDetails;
+            var merged = Object.assign({}, item, tDetails);
+            if (!merged.overview) merged.overview = item.overview;
+            if (!merged.poster_path) merged.poster_path = item.poster_path;
+            if (!merged.backdrop_path) merged.backdrop_path = item.backdrop_path;
+            populateDetails(item, merged, 'movie');
+          }
+        } catch (e) {
+          /* The enriched search data is already displayed; details are optional. */
+        }
+      }
+      return;
+    }
+
     var token = ++_detailsToken;
     var modal = document.getElementById('detailsModal');
 
@@ -441,6 +504,10 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   document.getElementById('detailsPlayBtn').addEventListener('click', function () {
     var ctx = _detailsContext;
     if (!ctx) return;
+    if (ctx.type === 'tunisia') {
+      startPlayback(ctx.key, 'tunisia');
+      return;
+    }
     if (ctx.type === 'tv') {
       var season = ctx.season || (ctx.details.seasons[0] && ctx.details.seasons[0].season_number) || 1;
       var ep = ctx.episodes && ctx.episodes[0];
@@ -466,6 +533,9 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     var cardType = type === 'all' ? typeOf(item) : type;
     var label = cardType === 'tv' ? 'SERIES' : 'MOVIE';
     var title = escapeHtml(item.title || item.name || 'Untitled');
+    var yearLabel = yearOf(item);
+    var rating = cardType === 'tunisia' ? Number(item.vote_average) : 0;
+    if (rating > 0) yearLabel += ' · ★ ' + rating.toFixed(1);
     return '<article class="poster-card" tabindex="0" role="button" aria-label="' + title + '" ' +
       'onclick="window.openDetails(' + key + ',\'' + cardType + '\')">' +
       '<div class="poster-skeleton"></div>' +
@@ -473,7 +543,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
         'onload="this.parentElement.classList.add(\'is-loaded\')" ' +
         'onerror="this.parentElement.classList.add(\'is-loaded\');this.src=\'' + NO_POSTER + '\'">' +
       '<span class="poster-type">' + label + '</span>' +
-      '<span class="poster-year">' + escapeHtml(yearOf(item)) + '</span>' +
+      '<span class="poster-year">' + escapeHtml(yearLabel) + '</span>' +
       '<div class="poster-overlay">' +
         '<h3>' + title + '</h3>' +
         '<button type="button" class="poster-play" tabindex="0" ' +
@@ -538,9 +608,26 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
 
   function setHeroLoading() {
     document.getElementById('heroImage').style.backgroundImage = 'none';
-    document.getElementById('heroTitle').textContent = 'Loading ' + (currentTab === 'tv' ? 'series' : 'movies') + '…';
+    var loadingLabel = currentTab === 'tv' ? 'series'
+      : (currentTab === 'tunisia' ? 'Tunisia movies' : 'movies');
+    document.getElementById('heroTitle').textContent = 'Loading ' + loadingLabel + '…';
     document.getElementById('heroDescription').textContent = 'Preparing your personalized catalog.';
     document.getElementById('heroPlayBtn').onclick = null;
+  }
+
+  function renderTunisiaItems(items) {
+    if (!items || !items.length) {
+      mainContent.innerHTML = '<div class="search-error">The Tunisia catalog is empty.</div>';
+      return;
+    }
+    var oldRail = mainContent.querySelector('.poster-rail');
+    var scrollLeft = oldRail ? oldRail.scrollLeft : 0;
+    var heroItem = Tunisia.featured(items);
+    if (heroItem) setHeroContent([heroItem], 'tunisia');
+    mainContent.innerHTML = '';
+    mainContent.appendChild(createSection('Tunisia Movies', items, 'tunisia'));
+    var rail = mainContent.querySelector('.poster-rail');
+    if (rail) rail.scrollLeft = scrollLeft;
   }
 
   // ── Catalog rendering ───────────────────────────────────────────
@@ -550,9 +637,28 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     navButtons.forEach(function (b) { b.classList.toggle('active', b.dataset.tab === tab); });
     try {
       if (tab === 'tv') history.replaceState(null, '', '?tab=tv');
+      else if (tab === 'tunisia') history.replaceState(null, '', '?tab=tunisia');
       else history.replaceState(null, '', window.location.pathname);
     } catch (e) {
       // file:// pages can reject history updates; navigation still works.
+    }
+
+    if (tab === 'tunisia') {
+      var tToken = ++_catalogToken;
+      setHeroLoading();
+      mainContent.innerHTML = '';
+      mainContent.appendChild(createSkeletonSection('Tunisia Movies'));
+      try {
+        if (!window.Tunisia) throw new Error('The Tunisia module did not load.');
+        var tunisiaItems = await Tunisia.load();
+        if (tToken !== _catalogToken) return;
+        renderTunisiaItems(tunisiaItems);
+      } catch (err) {
+        if (tToken !== _catalogToken) return;
+        mainContent.innerHTML = '<div class="search-error">Could not load the Tunisia catalog: ' +
+          escapeHtml(err.message || String(err)) + '</div>';
+      }
+      return;
     }
 
     var sections = tab === 'tv' ? TV_SECTIONS : MOVIE_SECTIONS;
@@ -593,8 +699,10 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     });
 
     var typeLabel = filter === 'all' ? 'Movies & TV' : (filter === 'tv' ? 'TV Series' : 'Movies');
+    if (currentTab === 'tunisia') typeLabel = 'Tunisia';
     mainContent.innerHTML = '';
-    var section = createSection('Results for “' + query + '” · ' + typeLabel, items.slice(0, 40), 'all');
+    var section = createSection('Results for “' + query + '” · ' + typeLabel, items.slice(0, 40),
+      currentTab === 'tunisia' ? 'tunisia' : 'all');
     var rail = section.querySelector('.poster-rail');
     rail.classList.remove('poster-rail');
     rail.classList.add('poster-grid');
@@ -614,6 +722,11 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     var token = ++_searchToken;
     _searchState.query = q;
     showSearchSkeleton();
+    if (currentTab === 'tunisia' && window.Tunisia) {
+      _searchState.results = Tunisia.search(q);
+      renderSearchResults();
+      return;
+    }
     try {
       var res = await TMDB.search(q);
       if (token !== _searchToken) return;
