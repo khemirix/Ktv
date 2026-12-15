@@ -28,12 +28,21 @@ button, input { font: inherit; }
 a { text-decoration: none; }
 
 /* ── Navigation ───────────────────────────────────────────────── */
+/* ── Transparent Cinematic Navigation ── */
 .navbar {
-  background: rgba(8, 10, 13, 0.86) !important;
-  backdrop-filter: blur(9px);
-  border-bottom: 1px solid var(--border);
-  padding: 0.85rem 0 !important;
-  z-index: 5000;
+    background: linear-gradient(
+        180deg,
+        rgba(8, 10, 13, 0.82) 0%,
+        rgba(8, 10, 13, 0.48) 55%,
+        rgba(8, 10, 13, 0.08) 100%
+    ) !important;
+
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+
+    border-bottom: 1px solid rgba(255, 255, 255, 0.025);
+    padding: 0.85rem 0 !important;
+    z-index: 5000;
 }
 
 .navbar-brand { margin-right: 1.25rem; }
