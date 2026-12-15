@@ -659,3 +659,10 @@ a { text-decoration: none; }
 #heroImage {
     margin-top: 0 !important;
 }
+.navbar {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+}
