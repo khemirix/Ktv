@@ -156,18 +156,46 @@
   </nav>
 
   <!-- Hero -->
+  <!-- Trending Movies Hero Slideshow -->
   <div id="heroImage">
     <div class="hero-content">
       <p style="margin-bottom:0.9rem; display:inline-flex; align-items:center; gap:6px; font-size:0.68rem; font-weight:700; letter-spacing:0.12em; color:#e50914; text-transform:uppercase;">
         <span style="width:7px;height:7px;border-radius:50%;background:#e50914;display:inline-block;flex:0 0 auto;" aria-hidden="true"></span>
-        Khemirix TV
+        TOP 5 TRENDING
       </p>
+
       <h2 id="heroTitle"></h2>
       <p id="heroDescription"></p>
+
       <button id="heroPlayBtn" type="button">Play Now</button>
     </div>
-  </div>
 
+    <!-- Previous / Next arrows -->
+    <button
+      id="heroPrev"
+      class="hero-arrow hero-prev"
+      type="button"
+      aria-label="Previous movie">
+      <i class="fas fa-chevron-left"></i>
+    </button>
+
+    <button
+      id="heroNext"
+      class="hero-arrow hero-next"
+      type="button"
+      aria-label="Next movie">
+      <i class="fas fa-chevron-right"></i>
+    </button>
+
+    <!-- Slide indicators -->
+    <div id="heroIndicators" class="hero-indicators" aria-label="Trending movies navigation">
+      <button class="hero-indicator active" type="button" data-slide="0" aria-label="Movie 1"></button>
+      <button class="hero-indicator" type="button" data-slide="1" aria-label="Movie 2"></button>
+      <button class="hero-indicator" type="button" data-slide="2" aria-label="Movie 3"></button>
+      <button class="hero-indicator" type="button" data-slide="3" aria-label="Movie 4"></button>
+      <button class="hero-indicator" type="button" data-slide="4" aria-label="Movie 5"></button>
+    </div>
+  </div>
 
   <!-- Content -->
   <main id="mainContentArea" class="container-fluid content-container">
@@ -411,6 +439,140 @@
     });
 
     updateNavbar();
+})();
+</script>
+<script>
+(() => {
+    const hero = document.getElementById('heroImage');
+    const title = document.getElementById('heroTitle');
+    const description = document.getElementById('heroDescription');
+    const playButton = document.getElementById('heroPlayBtn');
+    const prevButton = document.getElementById('heroPrev');
+    const nextButton = document.getElementById('heroNext');
+    const indicators = [...document.querySelectorAll('.hero-indicator')];
+
+    if (!hero || !title || !description || !playButton) return;
+
+    let movies = [];
+    let currentIndex = 0;
+    let autoplayTimer = null;
+    let paused = false;
+
+    const INTERVAL = 5000;
+
+    function getBackdrop(movie) {
+        const path = movie.backdrop_path;
+        return path ? `https://image.tmdb.org/t/p/original${path}` : null;
+    }
+
+    function preloadImage(url) {
+        return new Promise(resolve => {
+            const img = new Image();
+            img.onload = () => resolve(true);
+            img.onerror = () => resolve(false);
+            img.src = url;
+        });
+    }
+
+    async function showMovie(index) {
+        if (!movies.length) return;
+
+        index = (index + movies.length) % movies.length;
+
+        const movie = movies[index];
+        const image = getBackdrop(movie);
+
+        if (!image) return;
+
+        hero.classList.add('hero-changing');
+
+        await new Promise(resolve => setTimeout(resolve, 250));
+
+        hero.style.backgroundImage = `url("${image}")`;
+        title.textContent = movie.title || movie.name || '';
+        description.textContent = movie.overview || '';
+
+        currentIndex = index;
+
+        indicators.forEach((indicator, i) => {
+            indicator.classList.toggle('active', i === index);
+            indicator.setAttribute('aria-current', i === index ? 'true' : 'false');
+        });
+
+        hero.classList.remove('hero-changing');
+
+        playButton.onclick = () => {
+            // Connect to the existing Khemirix TV movie details/play functionality.
+            document.dispatchEvent(new CustomEvent('ktv:hero-play', {
+                detail: { movie }
+            }));
+        };
+    }
+
+    function stopAutoplay() {
+        clearInterval(autoplayTimer);
+        autoplayTimer = null;
+    }
+
+    function startAutoplay() {
+        stopAutoplay();
+
+        if (paused || document.hidden || movies.length < 2) return;
+
+        autoplayTimer = setInterval(() => {
+            showMovie((currentIndex + 1) % movies.length);
+        }, INTERVAL);
+    }
+
+    function navigate(index) {
+        showMovie(index);
+        startAutoplay();
+    }
+
+    prevButton?.addEventListener('click', () => {
+        navigate(currentIndex - 1);
+    });
+
+    nextButton?.addEventListener('click', () => {
+        navigate(currentIndex + 1);
+    });
+
+    indicators.forEach((indicator, index) => {
+        indicator.addEventListener('click', () => navigate(index));
+    });
+
+    hero.addEventListener('mouseenter', () => {
+        paused = true;
+        stopAutoplay();
+    });
+
+    hero.addEventListener('mouseleave', () => {
+        paused = false;
+        startAutoplay();
+    });
+
+    document.addEventListener('visibilitychange', startAutoplay);
+
+    /*
+     * Connect the existing TMDB trending response here.
+     * The event expects an array of movie objects containing
+     * backdrop_path, title/name, overview and id.
+     */
+    document.addEventListener('ktv:trending-movies-loaded', async event => {
+        const results = (event.detail || [])
+            .filter(movie => movie.backdrop_path)
+            .slice(0, 5);
+
+        if (!results.length) return;
+
+        movies = results;
+
+        // Preload all five backdrops.
+        await Promise.all(movies.map(movie => preloadImage(getBackdrop(movie))));
+
+        await showMovie(0);
+        startAutoplay();
+    });
 })();
 </script>
 </body>

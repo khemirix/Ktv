@@ -692,3 +692,140 @@ a { text-decoration: none; }
         background-position: center top !important;
     }
 }
+/* =====================================
+   Khemirix TV - Trending Hero Slideshow
+===================================== */
+
+#heroImage {
+    position: relative;
+    overflow: hidden;
+    background-size: cover;
+    background-position: center top;
+    background-repeat: no-repeat;
+    transition: background-image 0.5s ease;
+}
+
+#heroImage::before,
+#heroImage::after {
+    pointer-events: none;
+}
+
+.hero-content {
+    z-index: 3;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+#heroImage.hero-changing .hero-content {
+    opacity: 0;
+    transform: translateY(10px);
+}
+
+/* Navigation arrows */
+.hero-arrow {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 5;
+    width: 42px;
+    height: 42px;
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 50%;
+    background: rgba(0,0,0,0.3);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: all 0.25s ease;
+    backdrop-filter: blur(8px);
+}
+
+.hero-arrow:hover {
+    opacity: 1;
+    background: #e50914;
+    border-color: #e50914;
+    transform: translateY(-50%) scale(1.08);
+}
+
+.hero-prev {
+    left: 20px;
+}
+
+.hero-next {
+    right: 20px;
+}
+
+/* Five slide indicators */
+.hero-indicators {
+    position: absolute;
+    z-index: 6;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+}
+
+.hero-indicator {
+    width: 18px;
+    height: 4px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    background: rgba(255,255,255,0.45);
+    cursor: pointer;
+    transition: width 0.3s ease, background 0.3s ease;
+}
+
+.hero-indicator.active {
+    width: 36px;
+    background: #e50914;
+}
+
+.hero-indicator:hover {
+    background: #fff;
+}
+
+.hero-indicator.active:hover {
+    background: #e50914;
+}
+
+@media (max-width: 576px) {
+    .hero-arrow {
+        width: 34px;
+        height: 34px;
+        font-size: 12px;
+    }
+
+    .hero-prev {
+        left: 10px;
+    }
+
+    .hero-next {
+        right: 10px;
+    }
+
+    .hero-indicators {
+        bottom: 14px;
+        gap: 7px;
+    }
+
+    .hero-indicator {
+        width: 13px;
+    }
+
+    .hero-indicator.active {
+        width: 28px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hero-content,
+    .hero-arrow,
+    .hero-indicator {
+        transition: none !important;
+    }
+}
