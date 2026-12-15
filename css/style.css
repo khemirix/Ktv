@@ -651,7 +651,7 @@ a { text-decoration: none; }
 
 /* Keep navbar content above the gradient */
 .navbar > * {
-    position: relative;
+    position: fixed !important;
     z-index: 1;
 }
 
