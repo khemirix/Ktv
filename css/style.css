@@ -671,3 +671,24 @@ a { text-decoration: none; }
 #heroImage {
     margin-top: 0 !important;
 }
+
+/* Hero image positioning fix */
+#heroImage {
+    background-size: cover !important;
+    background-position: center top !important;
+    background-repeat: no-repeat !important;
+}
+
+/* Keep the hero tall enough to display more of the artwork */
+@media (min-width: 901px) {
+    #heroImage {
+        min-height: 75vh;
+    }
+}
+
+@media (max-width: 900px) {
+    #heroImage {
+        min-height: 65vh;
+        background-position: center top !important;
+    }
+}
