@@ -130,7 +130,7 @@ a { text-decoration: none; }
   position: relative;
   width: 100%;
   min-height: 58vh;
-  margin-top: 56px;
+  margin-top: 0px !important;
   background-size: cover;
   background-position: center 20%;
   background-repeat: no-repeat;
