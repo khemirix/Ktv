@@ -30,7 +30,7 @@ a { text-decoration: none; }
 /* ── Navigation ───────────────────────────────────────────────── */
 .navbar {
   background: rgba(8, 10, 13, 0.86) !important;
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(9px);
   border-bottom: 1px solid var(--border);
   padding: 0.85rem 0 !important;
   z-index: 5000;
