@@ -132,7 +132,7 @@ a { text-decoration: none; }
   min-height: 58vh;
   margin-top: 0px !important;
   background-size: cover;
-  background-position: center 10%;
+  background-position: center 0%;
   background-repeat: no-repeat;
   background-color: #050607;
   overflow: hidden;
