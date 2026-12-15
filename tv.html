@@ -660,5 +660,21 @@
     detectDirectly(ch, generation, video, [], failoverState);
   }
 </script>
+<script>
+(() => {
+    const navbar = document.querySelector('.navbar');
+    if (!navbar) return;
+
+    function updateNavbar() {
+        navbar.classList.toggle('scrolled', window.scrollY > 30);
+    }
+
+    window.addEventListener('scroll', updateNavbar, {
+        passive: true
+    });
+
+    updateNavbar();
+})();
+</script>
 </body>
 </html>
