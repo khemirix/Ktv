@@ -802,5 +802,11 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   });
 
 
-  renderContent(currentTab);
+  var initialQuery = (params.get('q') || '').trim();
+  if (initialQuery) {
+    searchInput.value = initialQuery;
+    runSearch();
+  } else {
+    renderContent(currentTab);
+  }
 })();

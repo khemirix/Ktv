@@ -3,13 +3,127 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Khemirix Tv</title>
+  <title>Khemirix TV – Discover Movies, TV Series &amp; Live TV</title>
+  <meta name="description" content="Explore Khemirix TV to discover movies, TV series and live television. Browse entertainment content, explore titles and enjoy a simple streaming experience." />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+  <meta name="theme-color" content="#0b0d10" />
+  <meta name="application-name" content="Khemirix TV" />
+  <meta name="apple-mobile-web-app-title" content="Khemirix TV" />
+  <link rel="canonical" href="https://khemirix.com/" />
+  <link rel="icon" type="image/png" href="./css/img/khemirix.png" />
+  <link rel="apple-touch-icon" href="./css/img/khemirix.png" />
+
+  <meta property="og:site_name" content="Khemirix TV" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://khemirix.com/" />
+  <meta property="og:title" content="Khemirix TV – Discover Movies, TV Series &amp; Live TV" />
+  <meta property="og:description" content="Explore Khemirix TV to discover movies, TV series and live television. Browse entertainment content, explore titles and enjoy a simple streaming experience." />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:image" content="https://khemirix.com/css/img/khemirix-social.jpg" />
+  <meta property="og:image:alt" content="Khemirix TV – Discover Movies, TV Series & Live TV social sharing image" />
+
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Khemirix TV – Discover Movies, TV Series &amp; Live TV" />
+  <meta name="twitter:description" content="Explore Khemirix TV to discover movies, TV series and live television. Browse entertainment content, explore titles and enjoy a simple streaming experience." />
+  <meta name="twitter:image" content="https://khemirix.com/css/img/khemirix-social.jpg" />
+  <meta name="twitter:image:alt" content="Khemirix TV – Discover Movies, TV Series & Live TV social sharing image" />
+
   <!-- Tunisia Movies streaming Worker only. No secret is stored here. -->
   <meta name="ktv-tunisia-worker" content="https://ktv.aymen-ntfx2.workers.dev">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/player.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://khemirix.com/#organization",
+        "name": "Khemirix TV",
+        "url": "https://khemirix.com/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://khemirix.com/css/img/khemirix.png"
+        }
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://khemirix.com/#website",
+        "name": "Khemirix TV",
+        "alternateName": ["Khemirix", "KTV"],
+        "url": "https://khemirix.com/",
+        "inLanguage": "en",
+        "description": "Discover movies, TV series and live television on Khemirix TV.",
+        "publisher": {
+          "@id": "https://khemirix.com/#organization"
+        },
+        "potentialAction": {
+          "@type": "SearchAction",
+          "target": "https://khemirix.com/?q={search_term_string}",
+          "query-input": "required name=search_term_string"
+        }
+      },
+      {
+        "@type": "WebApplication",
+        "@id": "https://khemirix.com/#webapp",
+        "name": "Khemirix TV",
+        "url": "https://khemirix.com/",
+        "applicationCategory": "EntertainmentApplication",
+        "operatingSystem": "Web",
+        "description": "A web app for discovering movies, TV series and live television.",
+        "inLanguage": ["en", "ar", "fr"],
+        "isPartOf": {
+          "@id": "https://khemirix.com/#website"
+        }
+      }
+    ]
+  }
+  </script>
+  <style>
+    /* SEO intro: preserves existing visual language without redesign */
+    .hero-content h2 {
+      font-size: clamp(2rem, 5vw, 4.25rem);
+      font-weight: 900;
+      line-height: 1.02;
+      letter-spacing: -0.03em;
+      margin-bottom: 0.9rem;
+      text-shadow: 0 8px 28px rgba(0,0,0,0.85);
+    }
+    .ktv-seo-intro {
+      padding: 1.25rem 2rem 0.25rem;
+      position: relative;
+      z-index: 3;
+    }
+    .ktv-seo-intro .ktv-seo-inner {
+      max-width: 980px;
+      padding: 1rem 0 0.25rem;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+    .ktv-seo-intro h1 {
+      font-size: clamp(1.25rem, 2.2vw, 1.9rem);
+      font-weight: 800;
+      color: #f5f7fa;
+      margin: 0 0 0.45rem;
+      letter-spacing: -0.01em;
+    }
+    .ktv-seo-intro p {
+      color: #b8c0cc;
+      font-size: 0.98rem;
+      line-height: 1.7;
+      margin: 0 0 0.85rem;
+      max-width: 72ch;
+    }
+    @media (max-width: 992px) {
+      .ktv-seo-intro { padding-left: 1.25rem; padding-right: 1.25rem; }
+    }
+    @media (max-width: 576px) {
+      .ktv-seo-intro { padding: 1rem 0.9rem 0.1rem; }
+      .ktv-seo-intro p { font-size: 0.92rem; }
+    }
+  </style>
 </head>
 <body>
 
@@ -17,8 +131,8 @@
   <nav class="navbar navbar-dark bg-dark fixed-top">
     <div class="container-fluid d-flex justify-content-between align-items-center">
       <span class="navbar-brand mb-0 h1">
-        <i class="fas fa-film" color="red"></i>
-        <img src="./css/img/khemirix.png" alt="Khemirix" width="50%">
+        <i class="fas fa-film" aria-hidden="true"></i>
+        <img src="./css/img/khemirix.png" alt="Khemirix TV logo" width="146" height="45">
       </span>
       <div class="d-flex gap-3 align-items-center">
         <div class="nav-tabs-custom">
@@ -46,16 +160,28 @@
   <!-- Hero -->
   <div id="heroImage">
     <div class="hero-content">
-      <h1 id="heroTitle"></h1>
+      <p style="margin-bottom:0.9rem; display:inline-flex; align-items:center; gap:6px; font-size:0.68rem; font-weight:700; letter-spacing:0.12em; color:#e50914; text-transform:uppercase;">
+        <span style="width:7px;height:7px;border-radius:50%;background:#e50914;display:inline-block;flex:0 0 auto;" aria-hidden="true"></span>
+        Khemirix TV
+      </p>
+      <h2 id="heroTitle"></h2>
       <p id="heroDescription"></p>
-      <button id="heroPlayBtn">Play Now</button>
+      <button id="heroPlayBtn" type="button">Play Now</button>
     </div>
   </div>
 
+  <!-- SEO intro -->
+  <section class="ktv-seo-intro" aria-label="About Khemirix TV">
+    <div class="ktv-seo-inner">
+      <h1>Khemirix TV – Discover Movies, TV Series &amp; Live TV</h1>
+      <p>Khemirix TV (KTV) helps you discover movies and TV series, explore popular and top-rated titles, and find live television in one place. Search for a movie or TV show, open details, and browse entertainment with a simple interface. <span lang="ar" dir="rtl">مشاهدة الأفلام والمسلسلات</span> · films en ligne et séries en ligne.</p>
+    </div>
+  </section>
+
   <!-- Content -->
-  <div class="container-fluid content-container">
+  <main id="mainContentArea" class="container-fluid content-container">
     <div id="mainContent"></div>
-  </div>
+  </main>
 
   <!-- Details Modal -->
   <div id="detailsModal" class="details-modal" role="dialog" aria-modal="true" hidden>
@@ -64,10 +190,10 @@
       <div id="detailsBackdrop" class="details-backdrop"></div>
       <div class="details-inner">
         <div class="details-header">
-          <img id="detailsPoster" class="details-poster" src="" alt="Poster">
+          <img id="detailsPoster" class="details-poster" src="" alt="Selected title poster" width="300" height="450" loading="lazy">
           <div class="details-copy">
             <span id="detailsType" class="details-type">MOVIE</span>
-            <h1 id="detailsTitle">Loading…</h1>
+            <h2 id="detailsTitle" class="details-title">Loading…</h2>
             <div id="detailsMeta" class="details-meta"></div>
             <div id="detailsGenres" class="details-genres"></div>
             <p id="detailsOverview" class="details-overview"></p>
@@ -255,6 +381,11 @@
     <div id="playerToast" class="pv-toast" hidden></div>
   </div>
 
+  <noscript>
+    <div style="padding:1rem 1.25rem; color:#f5f7fa; background:#12151a; border-top:1px solid rgba(255,255,255,0.09);">
+      Khemirix TV needs JavaScript to load movies, TV series, and live TV listings. Please enable JavaScript to browse the catalog.
+    </div>
+  </noscript>
   <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>

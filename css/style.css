@@ -416,7 +416,8 @@ a { text-decoration: none; }
   color: var(--primary);
   margin-bottom: 0.6rem;
 }
-.details-copy h1 {
+.details-copy h1,
+.details-copy .details-title {
   font-size: clamp(1.8rem, 4vw, 3.4rem);
   font-weight: 900;
   letter-spacing: -0.03em;
@@ -573,7 +574,7 @@ a { text-decoration: none; }
   .hero-content { bottom: 2rem; }
   .details-backdrop { height: 32vh; }
   .details-inner { margin-top: -80px; padding-left: 0.9rem; padding-right: 0.9rem; }
-  .details-copy h1 { font-size: 1.7rem; }
+  .details-copy h1, .details-copy .details-title { font-size: 1.7rem; }
   .detail-episode {
     grid-template-columns: 84px minmax(0, 1fr);
     gap: 0.7rem;

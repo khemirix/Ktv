@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://khemirix.com/sitemap.xml
