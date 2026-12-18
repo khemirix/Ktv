@@ -15,7 +15,12 @@ function loadMediaPlayer(options) {
   options = options || {};
   let now = 0;
   const sandbox = {
-    console: { warn() {}, log() {}, error() {} },
+    console: {
+      warn() {},
+      log() {},
+      error() {},
+      info: options.onInfo || function () {}
+    },
     window: {
       location: { href: 'https://site.example/index.html' },
       Hls: options.Hls
@@ -281,8 +286,41 @@ check('direct fallback prefers smallest direct source for compatibility', () => 
 });
 
 // ── Platform playback paths ─────────────────────────────────────────
-check('native HLS is used when the browser supports it', () => {
+check('HLS.js wins over misleading canPlayType native-HLS signal (Android Chrome)', () => {
+  // Chrome on Android reports "maybe" for application/vnd.apple.mpegurl even
+  // though <video src="*.m3u8"> cannot play it. HLS.js must win in that case.
   const Hls = makeHlsClass();
+  const { mp } = loadMediaPlayer({ Hls });
+  const video = makeVideo({ nativeHls: true });
+  const player = mp.create(video, {});
+  player.load('https://hls.example/720.m3u8', {});
+  assert.strictEqual(player.kind(), 'hls.js');
+  assert.strictEqual(Hls.instances.length, 1);
+  assert.strictEqual(Hls.instances[0].url, 'https://hls.example/720.m3u8');
+  assert.strictEqual(video.src, '');
+  player.destroy();
+});
+
+check('HLS diagnostic reports host only, never signed URL or credentials', () => {
+  const Hls = makeHlsClass();
+  Hls.version = '1.5.17';
+  const infos = [];
+  const { mp } = loadMediaPlayer({ Hls, onInfo: (m) => infos.push(m) });
+  const video = makeVideo({ nativeHls: true });
+  const player = mp.create(video, {});
+  player.load('https://hls.example/720.m3u8?KEY2=123&sign=SECRET&Expires=999', {});
+  assert.strictEqual(infos.length, 1);
+  assert.match(infos[0], /"host":"hls.example"/);
+  assert.match(infos[0], /"hlsJsVersion":"1.5.17"/);
+  assert.strictEqual(infos[0].includes('SECRET'), false);
+  assert.strictEqual(infos[0].includes('KEY2'), false);
+  assert.strictEqual(infos[0].includes('720.m3u8'), false);
+  player.destroy();
+});
+
+check('native HLS is used only when HLS.js cannot run (Safari/iOS)', () => {
+  const Hls = makeHlsClass();
+  Hls.isSupported = () => false;
   const { mp } = loadMediaPlayer({ Hls });
   const video = makeVideo({ nativeHls: true });
   const player = mp.create(video, {});

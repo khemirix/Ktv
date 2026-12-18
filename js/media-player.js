@@ -35,6 +35,29 @@ var MediaPlayer = (function () {
            window.Hls.isSupported();
   }
 
+  // Safe diagnostic: report only the host, never the full signed URL.
+  function safeHost(url) {
+    try {
+      return new URL(String(url || ''), 'https://site.invalid').hostname || 'unknown';
+    } catch (e) {
+      return 'unknown';
+    }
+  }
+
+  function logHlsDecision(video, url, chosen) {
+    if (typeof console === 'undefined' || typeof console.info !== 'function') return;
+    try {
+      console.info('[KTV][HLS] ' + JSON.stringify({
+        path: chosen,
+        hlsJs: hlsJsAvailable(),
+        hlsJsVersion: (typeof window !== 'undefined' && window.Hls && window.Hls.version) || null,
+        native: supportsNativeHls(video),
+        mse: !!(typeof window !== 'undefined' && window.MediaSource),
+        host: safeHost(url)
+      }));
+    } catch (e) {}
+  }
+
   function positiveNumber(value) {
     var n = Number(value);
     return (isFinite(n) && n > 0) ? n : 0;
@@ -576,8 +599,24 @@ var MediaPlayer = (function () {
       }
 
       if (isHls(url)) {
-        if (supportsNativeHls(video)) loadNativeHls(url);
-        else loadHlsJs(url, s.token);
+        // Prefer HLS.js whenever it can run. canPlayType('...mpegurl') is not a
+        // reliable native-HLS signal: Chrome on Android (and desktop) reports
+        // "maybe" while <video src="...m3u8"> cannot actually play the stream.
+        // Sending those browsers down the native path is what breaks playback
+        // while a direct MP4 (ORG) still works. Reserve native HLS for browsers
+        // where HLS.js is unavailable (primarily Safari/iOS).
+        if (hlsJsAvailable()) {
+          logHlsDecision(video, url, 'hls.js');
+          loadHlsJs(url, s.token);
+        } else if (supportsNativeHls(video)) {
+          logHlsDecision(video, url, 'native');
+          loadNativeHls(url);
+        } else {
+          // Neither path is usable: loadHlsJs surfaces the "unavailable"
+          // message and falls back to the direct MP4.
+          logHlsDecision(video, url, 'unavailable-fallback');
+          loadHlsJs(url, s.token);
+        }
       } else {
         loadDirect(url, s.token);
       }
