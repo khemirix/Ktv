@@ -189,15 +189,221 @@ var Resolver = (function () {
     return { season: null, episode: episode };
   }
 
-  // ── Public: resolve a movie ──────────────────────────────────────
+  function qualityRank(label) {
+    var q = String(label || '').toLowerCase().replace(/\s+/g, '');
+    if (!q) return null;
+    if (q.indexOf('org') !== -1 || q.indexOf('original') !== -1 || q.indexOf('source') !== -1) return 10000;
+    var m = q.match(/([0-9]{3,4})p/);
+    if (m) return parseInt(m[1], 10);
+    if (q.indexOf('4k') !== -1 || q.indexOf('2160') !== -1 || q.indexOf('uhd') !== -1) return 2160;
+    if (q.indexOf('1080') !== -1) return 1080;
+    if (q.indexOf('720') !== -1) return 720;
+    if (q.indexOf('480') !== -1) return 480;
+    if (q.indexOf('360') !== -1) return 360;
+    if (q.indexOf('240') !== -1) return 240;
+    return null;
+  }
+
+  function isDirectVideoUrl(url) {
+    return /\.(mp4|mkv|webm|mov|avi)(?:[?#]|$)/i.test(String(url || ''));
+  }
+
+  function isHlsUrl(url) {
+    return /\.m3u8(?:[?#]|$)/i.test(String(url || ''));
+  }
+
+  function dedupeLinks(links) {
+    var out = [];
+    var seen = Object.create(null);
+    (links || []).forEach(function (link) {
+      var url = link && link.url ? String(link.url) : '';
+      if (!url || seen[url]) return;
+      seen[url] = true;
+      out.push(link);
+    });
+    return out;
+  }
+
+  function scoreLinks(links, file) {
+    var deduped = dedupeLinks(links).filter(function (l) { return l && l.url; });
+    var byRank = Object.create(null);
+    var byLabel = Object.create(null);
+    var hasOrg = false;
+    var hasHls = false;
+    var hlsCount = 0;
+    var maxPlayableRank = 0;
+    var maxHlsRank = 0;
+    var has4k = false;
+
+    deduped.forEach(function (link) {
+      var label = String(link.quality || link.name || '');
+      var normLabel = label.trim().toLowerCase();
+      if (normLabel) byLabel[normLabel] = true;
+      var rank = qualityRank(label);
+      if (rank === 10000) hasOrg = true;
+      if (rank && rank !== 10000) {
+        byRank[String(rank)] = true;
+        if (rank > maxPlayableRank) maxPlayableRank = rank;
+        if (rank >= 2160) has4k = true;
+      }
+      if (isHlsUrl(link.url)) {
+        hasHls = true;
+        hlsCount += 1;
+        if (rank && rank !== 10000 && rank > maxHlsRank) maxHlsRank = rank;
+      }
+    });
+
+    var distinctPlayableRanks = Object.keys(byRank).length;
+    var distinctLabels = Object.keys(byLabel).length;
+    var usefulCount = distinctPlayableRanks + (hasOrg ? 1 : 0);
+    // Prefer real HLS quality coverage first (playable on Android + desktop),
+    // then 4K availability, then number of playable variants, then HLS count.
+    // Raw source size is only a final deterministic tie-breaker.
+    var score = 0;
+    if (hasHls) score += 100000;
+    if (has4k) score += 20000;
+    score += distinctPlayableRanks * 1000;
+    score += Math.min(hlsCount, 10) * 50;
+    if (maxHlsRank) score += Math.min(maxHlsRank, 4320);
+    if (hasOrg) score += 10;
+    // A direct-only ORG with no HLS variants is still usable but much less useful.
+    if (!hasHls && hasOrg && distinctPlayableRanks === 0) score += 5;
+
+    return {
+      links: deduped,
+      score: score,
+      distinctPlayableRanks: distinctPlayableRanks,
+      distinctLabels: distinctLabels,
+      usefulCount: usefulCount,
+      has4k: has4k,
+      hasHls: hasHls,
+      hlsCount: hlsCount,
+      maxHlsRank: maxHlsRank,
+      hasOrg: hasOrg,
+      fileSize: parseSize(file && file.file_size)
+    };
+  }
+
+  function nameQualityBonus(name) {
+    var n = String(name || '').toLowerCase();
+    var bonus = 0;
+    if (/2160p|4k|\buhd\b/.test(n)) bonus += 40;
+    if (/1080p/.test(n)) bonus += 20;
+    if (/720p/.test(n)) bonus += 10;
+    if (/remux|bluray|webrip|web-dl/.test(n)) bonus += 2;
+    return bonus;
+  }
+
+  function pickCandidateFiles(files, maxCandidates) {
+    var list = (files || []).filter(function (f) { return f && f.fid !== undefined && f.fid !== null; }).slice();
+    if (!list.length) return [];
+    var sortedBySize = list.slice().sort(function (a, b) {
+      var sa = parseSize(a.file_size), sb = parseSize(b.file_size);
+      if (sb !== sa) return sb - sa;
+      return naturalCompare(a.file_name, b.file_name);
+    });
+    var sortedByNameHint = list.slice().sort(function (a, b) {
+      var ba = nameQualityBonus(a.file_name), bb = nameQualityBonus(b.file_name);
+      if (bb !== ba) return bb - ba;
+      var sa = parseSize(a.file_size), sb = parseSize(b.file_size);
+      if (sb !== sa) return sb - sa;
+      return naturalCompare(a.file_name, b.file_name);
+    });
+
+    var picked = [];
+    var seen = Object.create(null);
+    function add(file) {
+      if (!file) return;
+      var key = String(file.fid);
+      if (seen[key]) return;
+      seen[key] = true;
+      picked.push(file);
+    }
+
+    // Always consider the largest source and a few name-hinted sources.
+    add(sortedBySize[0]);
+    sortedByNameHint.slice(0, 2).forEach(add);
+    sortedBySize.slice(0, maxCandidates).forEach(add);
+    sortedByNameHint.slice(0, maxCandidates).forEach(add);
+    // If there are only a few files total, inspect them all.
+    if (list.length <= maxCandidates) list.forEach(add);
+    return picked.slice(0, Math.max(1, maxCandidates));
+  }
+
+  async function resolveBestLinksForFiles(shareKey, files, opts) {
+    opts = opts || {};
+    var maxCandidates = Number(opts.maxCandidates) || 4;
+    var candidates = pickCandidateFiles(files, maxCandidates);
+    if (!candidates.length) throw new Error(opts.emptyMessage || 'No video files found in this share');
+
+    var best = null;
+    var lastErr = null;
+    for (var i = 0; i < candidates.length; i++) {
+      var file = candidates[i];
+      try {
+        var links = await getLinks(shareKey, file.fid);
+        links = dedupeLinks(links).filter(function (l) { return l && l.url; });
+        if (!links.length) continue;
+        var scored = scoreLinks(links, file);
+        scored.file = file;
+        if (!best) {
+          best = scored;
+        } else {
+          if (scored.score > best.score) {
+            best = scored;
+          } else if (scored.score === best.score) {
+            // Deterministic tie-breakers: more HLS variants, higher HLS rank, then larger source, then name.
+            if (scored.hlsCount > best.hlsCount ||
+                (scored.hlsCount === best.hlsCount && scored.maxHlsRank > best.maxHlsRank) ||
+                (scored.hlsCount === best.hlsCount && scored.maxHlsRank === best.maxHlsRank && scored.fileSize > best.fileSize) ||
+                (scored.hlsCount === best.hlsCount && scored.maxHlsRank === best.maxHlsRank && scored.fileSize === best.fileSize && naturalCompare(file.file_name, best.file.file_name) < 0)) {
+              best = scored;
+            }
+          }
+        }
+      } catch (e) {
+        lastErr = e;
+        // Try next candidate; missing/invalid/temporary link lookups should not block a usable source.
+      }
+    }
+
+    if (best && best.links && best.links.length) return best.links;
+
+    // Final fallback: try the historical largest-file behavior if candidate probing failed.
+    var bySize = (files || []).filter(function (f) { return f && f.fid !== undefined && f.fid !== null; }).slice()
+      .sort(function (a, b) {
+        var sa = parseSize(a.file_size), sb = parseSize(b.file_size);
+        if (sb !== sa) return sb - sa;
+        return naturalCompare(a.file_name, b.file_name);
+      });
+    for (var j = 0; j < Math.min(bySize.length, 2); j++) {
+      try {
+        var fallbackLinks = dedupeLinks(await getLinks(shareKey, bySize[j].fid)).filter(function (l) { return l && l.url; });
+        if (fallbackLinks.length) return fallbackLinks;
+      } catch (e2) {
+        lastErr = e2;
+      }
+    }
+
+    if (lastErr) throw lastErr;
+    throw new Error(opts.emptyLinksMessage || 'No streaming links were returned for this title');
+  }
+
+  // ── Public: resolve a movie ─────────────────────────────────────
   async function resolveMovie(opts) {
-    var match = await searchTitle(opts.title, opts.year || '', 'movie');
+    var title = opts.title;
+    var year = opts.year || '';
+
+    var match = await searchTitle(title, year, 'movie');
     var shareKey = await getFebboxId(match.mid || match.id, '1');
     var files = await getAllFiles(shareKey);
-
     var videos = files.filter(isVideo);
-    if (!videos.length) throw new Error('No video files found in this Febbox share');
-    return await getLinks(shareKey, bestFile(videos).fid);
+    if (!videos.length) throw new Error('No video files found in this share');
+    return await resolveBestLinksForFiles(shareKey, videos, {
+      maxCandidates: 4,
+      emptyMessage: 'No video files found in this share',
+      emptyLinksMessage: 'No streaming links were returned for this movie'
+    });
   }
 
   // ── Public: resolve a TV episode ────────────────────────────────
@@ -232,12 +438,26 @@ var Resolver = (function () {
     });
     var pool = seasonVideos.length ? seasonVideos : videos;
 
-    var epFile = pool.filter(function (f) {
+    var matching = pool.filter(function (f) {
       return episodeInfo(f.file_name).episode === episode;
-    })[0];
+    });
 
-    if (!epFile) epFile = pool[episode - 1] || pool[0];
-    return await getLinks(shareKey, epFile.fid);
+    // If multiple source files exist for the same episode (different quality/encodes),
+    // probe a bounded set and pick the one with the most useful real quality variants.
+    if (matching.length > 0) {
+      return await resolveBestLinksForFiles(shareKey, matching, {
+        maxCandidates: 4,
+        emptyMessage: 'No episode files found for season ' + season,
+        emptyLinksMessage: 'No streaming links were returned for this episode'
+      });
+    }
+
+    var epFile = pool[episode - 1] || pool[0];
+    return await resolveBestLinksForFiles(shareKey, [epFile], {
+      maxCandidates: 1,
+      emptyMessage: 'No episode files found for season ' + season,
+      emptyLinksMessage: 'No streaming links were returned for this episode'
+    });
   }
 
   async function resolve(opts) {

@@ -171,6 +171,9 @@ function createContext() {
       controller.emitPlaying = (url) => {
         if (handlers.onPlaying) handlers.onPlaying({ url, kind: 'stub' });
       };
+      controller.emitError = (message, fatal) => {
+        if (handlers.onError) handlers.onError(message, fatal);
+      };
       state.lastController = controller;
       return controller;
     }
@@ -242,38 +245,38 @@ async function main() {
   const qualityList = ctx.documentStub.getElementById('qualityList');
   const badge = ctx.documentStub.getElementById('qualityBadge');
 
-  // 1. Automatic selection ignores API order and waits for real playback.
+  // 1. Automatic selection prefers compatible HLS (1080p) and waits for real playback.
   await player.open(LINKS_A, 'Test Movie', { type: 'movie' });
   await flush();
   assert.strictEqual(ctx.loads.length, 1);
-  assert.strictEqual(ctx.loads[0].url, LINKS_A[3].url);
-  assert.strictEqual(ctx.loads[0].opts.fallbackUrl, LINKS_A[1].url);
+  assert.strictEqual(ctx.loads[0].url, LINKS_A[0].url); // 1080p HLS
+  assert.strictEqual(ctx.loads[0].opts.fallbackUrl, LINKS_A[1].url); // direct ORG fallback
   assert.strictEqual(qualityList.children.length, LINKS_A.length);
   assert.strictEqual(activeIndex(qualityList), -1);
-  assert.strictEqual(badge.textContent, 'Loading 360p…');
-  assert.match(badge.title, /slow connection/);
-  console.log('PASS initial automatic selection uses 360p and waits for playback');
-
-  ctx.state.lastController.emitPlaying(LINKS_A[3].url);
-  assert.strictEqual(activeIndex(qualityList), 3);
-  assert.strictEqual(badge.textContent, '360p');
-  console.log('PASS badge and active button update only after playback starts');
-
-  // 2. Manual selection overrides the automatic choice for this playback.
-  clickQuality(qualityList, 0);
-  await flush();
-  assert.strictEqual(ctx.loads.length, 2);
-  assert.strictEqual(ctx.loads[1].url, LINKS_A[0].url);
-  assert.strictEqual(activeIndex(qualityList), -1);
   assert.strictEqual(badge.textContent, 'Loading 1080p…');
+  console.log('PASS initial automatic selection uses compatible 1080p HLS and waits for playback');
+
   ctx.state.lastController.emitPlaying(LINKS_A[0].url);
   assert.strictEqual(activeIndex(qualityList), 0);
   assert.strictEqual(badge.textContent, '1080p');
-  console.log('PASS manual selection overrides automatic choice without extra reload');
+  console.log('PASS badge and active button update only after playback starts');
+
+  // 2. Manual selection overrides the automatic choice for this playback.
+  clickQuality(qualityList, 2); // 720p
+  await flush();
+  assert.strictEqual(ctx.loads.length, 2);
+  assert.strictEqual(ctx.loads[1].url, LINKS_A[2].url);
+  assert.strictEqual(ctx.loads[1].opts.fallbackUrl, ''); // manual selection: no silent fallback
+  assert.strictEqual(activeIndex(qualityList), -1);
+  assert.strictEqual(badge.textContent, 'Loading 720p…');
+  ctx.state.lastController.emitPlaying(LINKS_A[2].url);
+  assert.strictEqual(activeIndex(qualityList), 2);
+  assert.strictEqual(badge.textContent, '720p');
+  console.log('PASS manual selection overrides automatic choice without extra reload and no silent fallback');
 
   // 3. Remember persists an explicitly active quality.
   ctx.documentStub.getElementById('rememberQuality').listeners.click[0]({ preventDefault() {} });
-  assert.strictEqual(ctx.storage.get('ktv_quality_pref'), '1080p');
+  assert.strictEqual(ctx.storage.get('ktv_quality_pref'), '720p');
   console.log('PASS remember-quality control stores an explicit preference');
 
   // 4. New title recalculates the automatic default.
@@ -281,16 +284,16 @@ async function main() {
   await player.open(LINKS_B, 'Another Movie', { type: 'movie' });
   await flush();
   assert.strictEqual(ctx.loads.length, 3);
-  assert.strictEqual(ctx.loads[2].url, LINKS_B[1].url);
+  assert.strictEqual(ctx.loads[2].url, LINKS_B[0].url); // 720p HLS preferred
   assert.strictEqual(ctx.loads[2].player, 2);
   assert.strictEqual(ctx.state.destroyed, 1);
   assert.strictEqual(activeIndex(qualityList), -1);
-  assert.strictEqual(badge.textContent, 'Loading 360p…');
-  ctx.state.lastController.emitPlaying(LINKS_B[1].url);
-  assert.strictEqual(activeIndex(qualityList), 1);
+  assert.strictEqual(badge.textContent, 'Loading 720p…');
+  ctx.state.lastController.emitPlaying(LINKS_B[0].url);
+  assert.strictEqual(activeIndex(qualityList), 0);
   console.log('PASS new title resets automatic selection and discards manual choice');
 
-  // 5. Stored preference overrides the automatic low-network default.
+  // 5. Stored preference overrides the automatic default.
   ctx.storage.set('ktv_quality_pref', '720p');
   await player.open(LINKS_C, 'StoredPreference', { type: 'movie' });
   await flush();
@@ -305,11 +308,31 @@ async function main() {
   ctx.storage.delete('ktv_quality_pref');
   await player.open(LINKS_D, 'Episode 1', { type: 'tv', season: 1, episode: 1 });
   await flush();
-  assert.strictEqual(ctx.loads[4].url, LINKS_D[1].url);
+  assert.strictEqual(ctx.loads[4].url, LINKS_D[0].url); // 720p HLS
   assert.strictEqual(ctx.loads[4].player, 4);
-  ctx.state.lastController.emitPlaying(LINKS_D[1].url);
-  assert.strictEqual(activeIndex(qualityList), 1);
+  ctx.state.lastController.emitPlaying(LINKS_D[0].url);
+  assert.strictEqual(activeIndex(qualityList), 0);
   console.log('PASS new episode recalculates automatic selection');
+
+  // 7. Manual selection failure: no silent fallback/switch, error surfaced.
+  const ctx2 = createContext();
+  const player2 = ctx2.sandbox.PlayerController.create({ video: ctx2.documentStub.getElementById('playerVideo') });
+  const ui2 = ctx2.sandbox.PlayerUI.create(player2, {});
+  ui2.open();
+  const ql2 = ctx2.documentStub.getElementById('qualityList');
+  await player2.open(LINKS_A, 'ManualFail', { type: 'movie' });
+  await flush();
+  assert.strictEqual(ctx2.loads[0].opts.fallbackUrl, LINKS_A[1].url); // automatic path keeps direct fallback
+  ctx2.state.lastController.emitPlaying(LINKS_A[0].url);
+  clickQuality(ql2, 1); // manual ORG
+  await flush();
+  assert.strictEqual(ctx2.loads.length, 2);
+  assert.strictEqual(ctx2.loads[1].opts.fallbackUrl, ''); // manual: no silent fallback
+  ctx2.state.lastController.emitError('This video format is not supported by this browser', true);
+  assert.strictEqual(ctx2.loads.length, 2); // no extra load
+  assert.strictEqual(player2.getState().status, 'error');
+  assert.match(String(player2.getState().error), /not supported/i);
+  console.log('PASS manual quality failure shows error and does not silently switch quality');
 
   console.log('player quality-flow tests passed');
 }

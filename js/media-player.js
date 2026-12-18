@@ -162,19 +162,35 @@ var MediaPlayer = (function () {
     });
   }
 
-  // Never assumes links[0] is the default; the API order is ignored.
+  // Deterministic default: prefer a compatible HLS rendition when available.
+  // Never auto-select a huge ORG source just because it ranks highest, and never
+  // change quality automatically based on network estimates.
   function chooseDefault(links, tier) {
     if (!Array.isArray(links) || !links.length) return 0;
     var ranked = rankedLinks(links);
-    if (!ranked.length) return 0;
-    tier = tier || networkTier();
 
-    if (tier === 'high') return ranked[ranked.length - 1].index;
-    if (tier === 'low') return ranked[0].index;
+    var hls = ranked.filter(function (entry) {
+      return entry.link && entry.link.url && isHls(entry.link.url);
+    });
+    if (hls.length) {
+      var preferred = hls.filter(function (entry) { return entry.rank === 1080; });
+      if (preferred.length) return preferred[preferred.length - 1].index;
+      preferred = hls.filter(function (entry) { return entry.rank === 720; });
+      if (preferred.length) return preferred[preferred.length - 1].index;
+      preferred = hls.filter(function (entry) { return entry.rank > 0 && entry.rank < 720; });
+      if (preferred.length) return preferred[preferred.length - 1].index; // highest below 720
+      preferred = hls.filter(function (entry) { return entry.rank > 720 && entry.rank < 10000; });
+      if (preferred.length) return preferred[0].index; // lowest above 720 (e.g. 4K) as last HLS resort
+      return hls[0].index;
+    }
 
-    // Medium, unknown, and failed-probe cases stay conservative.
-    var balanced = ranked.filter(function (entry) { return entry.rank <= 720; });
-    return (balanced.length ? balanced[balanced.length - 1] : ranked[0]).index;
+    // No HLS: prefer a non-ORG direct source first, then ORG.
+    var direct = ranked.filter(function (entry) {
+      return entry.link && entry.link.url && !isHls(entry.link.url) && entry.rank !== Infinity;
+    });
+    if (direct.length) return direct[direct.length - 1].index;
+    if (ranked.length) return ranked[0].index;
+    return 0;
   }
 
   function fallbackFor(links, tier) {
@@ -186,17 +202,10 @@ var MediaPlayer = (function () {
     });
     if (!direct.length) return '';
 
-    tier = tier || networkTier();
-    if (tier === 'high') {
-      direct.sort(function (a, b) {
-        return rankValue(b.rank) - rankValue(a.rank) || a.index - b.index;
-      });
-    } else {
-      // Low, medium, and unknown pick the smallest direct file available.
-      direct.sort(function (a, b) {
-        return rankValue(a.rank) - rankValue(b.rank) || a.index - b.index;
-      });
-    }
+    // Prefer the smallest direct source for error fallback (most likely to play).
+    direct.sort(function (a, b) {
+      return rankValue(a.rank) - rankValue(b.rank) || a.index - b.index;
+    });
     return direct[0].link.url;
   }
 

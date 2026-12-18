@@ -201,24 +201,46 @@ const LINKS = [
   { quality: '1080p', url: 'https://hls.example/1080.m3u8' }
 ];
 
-check('low tier selects lowest label regardless of array position', () => {
-  const { mp } = loadMediaPlayer({ navigator: { connection: { effectiveType: '2g' } } });
-  assert.strictEqual(mp.chooseDefault(LINKS, 'low'), 2);
+check('default prefers compatible HLS 1080p over ORG regardless of network/tier', () => {
+  const { mp } = loadMediaPlayer({ navigator: { connection: { effectiveType: '4g', downlink: 20 } } });
+  assert.strictEqual(mp.chooseDefault(LINKS, 'high'), 3);
+  assert.strictEqual(mp.chooseDefault(LINKS, 'low'), 3);
+  assert.strictEqual(mp.chooseDefault(LINKS, 'unknown'), 3);
 });
 
-check('medium tier selects best up to 720p regardless of array position', () => {
-  const { mp } = loadMediaPlayer({ navigator: { connection: { effectiveType: '3g' } } });
-  assert.strictEqual(mp.chooseDefault(LINKS, 'medium'), 0);
+check('default never auto-selects huge ORG when HLS renditions exist', () => {
+  const { mp } = loadMediaPlayer({ navigator: { connection: { effectiveType: '4g', downlink: 20 } } });
+  const withHugeOrg = [
+    { quality: 'ORG', url: 'https://cdn.example/40gb-remux.mkv', size: '40.75 GB' },
+    { quality: '4K', url: 'https://hls.example/4k.m3u8', size: '6.39 GB' },
+    { quality: '1080p', url: 'https://hls.example/1080.m3u8', size: '1.6 GB' },
+    { quality: '720p', url: 'https://hls.example/720.m3u8', size: '1.17 GB' },
+    { quality: '360p', url: 'https://hls.example/360.m3u8', size: '397 MB' }
+  ];
+  const idx = mp.chooseDefault(withHugeOrg, 'high');
+  assert.notStrictEqual(withHugeOrg[idx].quality, 'ORG');
+  assert.strictEqual(withHugeOrg[idx].url.includes('.m3u8'), true);
 });
 
-check('high tier selects highest label, not links[0]', () => {
-  const { mp } = loadMediaPlayer({ navigator: { connection: { effectiveType: '4g', downlink: 10 } } });
-  assert.strictEqual(mp.chooseDefault(LINKS, 'high'), 1);
+check('default picks 720p HLS when 1080p is unavailable', () => {
+  const { mp } = loadMediaPlayer({});
+  const links = [
+    { quality: 'ORG', url: 'https://cdn.example/original.mp4' },
+    { quality: '720p', url: 'https://hls.example/720.m3u8' },
+    { quality: '360p', url: 'https://hls.example/360.m3u8' }
+  ];
+  assert.strictEqual(mp.chooseDefault(links, 'unknown'), 1);
 });
 
-check('unknown tier stays conservative', () => {
-  const { mp } = loadMediaPlayer({ navigator: { userAgent: 'iOS' } });
-  assert.strictEqual(mp.chooseDefault(LINKS, 'unknown'), 0);
+check('default is deterministic and ignores API order', () => {
+  const { mp } = loadMediaPlayer({});
+  const a = [
+    { quality: '360p', url: 'https://hls.example/360.m3u8' },
+    { quality: '1080p', url: 'https://hls.example/1080.m3u8' },
+    { quality: '720p', url: 'https://hls.example/720.m3u8' }
+  ];
+  const b = [a[2], a[0], a[1]];
+  assert.strictEqual(a[mp.chooseDefault(a)].url, b[mp.chooseDefault(b)].url);
 });
 
 check('missing quality labels are ignored but safe', () => {
@@ -248,14 +270,14 @@ check('4K and 2160p rank equally', () => {
   assert.strictEqual(mp.qualityRank({}), null);
 });
 
-check('direct fallback follows the selected tier', () => {
+check('direct fallback prefers smallest direct source for compatibility', () => {
   const { mp } = loadMediaPlayer({});
   const direct = [
     { quality: 'ORG', url: 'https://cdn.example/org.mp4' },
     { quality: '360p', url: 'https://cdn.example/360.mp4' }
   ];
   assert.strictEqual(mp.fallbackFor(direct, 'low'), direct[1].url);
-  assert.strictEqual(mp.fallbackFor(direct, 'high'), direct[0].url);
+  assert.strictEqual(mp.fallbackFor(direct, 'high'), direct[1].url);
 });
 
 // ── Platform playback paths ─────────────────────────────────────────

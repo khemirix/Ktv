@@ -375,8 +375,10 @@ var PlayerController = (function () {
         index = clamp(index, 0, state.links.length - 1);
         state.selectedIndex = index;
         state.selectedUrl = state.links[index].url;
+        // Keep a direct-source fallback for automatic/error recovery paths only.
+        // Manual selections must not silently switch to another quality.
         state.fallbackUrl = MediaPlayer.fallbackFor(state.links, tier);
-        state.hint = hintFor(tier, prefIndex >= 0 ? saved : '');
+        state.hint = prefIndex >= 0 ? 'Saved quality preference' : 'Manual quality selection available';
         state.qualityDisplay = 'Loading ' + qualityLabel(state.links[index], index) + '…';
         emitState();
 
@@ -430,11 +432,14 @@ var PlayerController = (function () {
       state.selectedIndex = index;
       state.qualityLabel = '';
       state.qualityDisplay = 'Loading ' + qualityLabel(link, index) + '…';
-      state.hint = 'Waiting for ' + qualityLabel(link, index) + ' to start';
+      state.hint = 'Manual quality selection';
+      state.error = '';
+      state.status = 'loading';
       emitState();
 
+      // Manual selection must not silently fall back to ORG/another quality.
       player.load(link.url, {
-        fallbackUrl: link.url === state.fallbackUrl ? '' : state.fallbackUrl,
+        fallbackUrl: '',
         autoplay: true
       });
       if (subs && typeof subs.forceReload === 'function') subs.forceReload();
