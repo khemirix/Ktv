@@ -612,23 +612,154 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     return section;
   }
 
-  async function setHeroContent(items, type) {
-    if (!items || !items.length) return;
-    var f = items[0];
-    var key = _storeItem(f);
-    var heroImage = document.getElementById('heroImage');
-    var heroTitle = document.getElementById('heroTitle');
-    var heroDescription = document.getElementById('heroDescription');
-    var heroPlayBtn = document.getElementById('heroPlayBtn');
 
-    var bg = backdropUrl(f);
-    heroImage.style.backgroundImage = bg ? 'url("' + bg + '")' : 'none';
-    heroTitle.textContent = f.title || f.name || 'Featured';
-    heroDescription.textContent = f.overview || 'Watch now';
-    heroPlayBtn.onclick = function () { openDetails(key, type); };
+var heroSlides = [];
+var heroCurrentIndex = 0;
+var heroTimer = null;
+var heroTransitionToken = 0;
+var HERO_INTERVAL = 5000;
+
+function stopHeroAutoplay() {
+  if (heroTimer) {
+    clearInterval(heroTimer);
+    heroTimer = null;
+  }
+}
+
+function startHeroAutoplay() {
+  stopHeroAutoplay();
+
+  if (heroSlides.length < 2 || document.hidden) return;
+
+  heroTimer = setInterval(function () {
+    showHeroSlide(heroCurrentIndex + 1);
+  }, HERO_INTERVAL);
+}
+
+function showHeroSlide(index) {
+  if (!heroSlides.length) return;
+
+  heroCurrentIndex = (index + heroSlides.length) % heroSlides.length;
+
+  var slide = heroSlides[heroCurrentIndex];
+  var token = ++heroTransitionToken;
+
+  var heroImage = document.getElementById('heroImage');
+  var heroTitle = document.getElementById('heroTitle');
+  var heroDescription = document.getElementById('heroDescription');
+  var heroPlayBtn = document.getElementById('heroPlayBtn');
+
+  var bg = backdropUrl(slide.item);
+
+  function updateSlide() {
+    if (token !== heroTransitionToken) return;
+
+    heroImage.style.backgroundImage = bg
+      ? 'url("' + bg + '")'
+      : 'none';
+
+    heroTitle.textContent =
+      slide.item.title || slide.item.name || 'Featured';
+
+    heroDescription.textContent =
+      slide.item.overview || 'Watch now';
+
+    heroPlayBtn.onclick = function () {
+      openDetails(slide.key, slide.type);
+    };
+
+    document.querySelectorAll('.hero-indicator').forEach(function (btn, i) {
+      btn.classList.toggle('active', i === heroCurrentIndex);
+      btn.setAttribute(
+        'aria-current',
+        i === heroCurrentIndex ? 'true' : 'false'
+      );
+    });
+
+    heroImage.classList.remove('hero-changing');
   }
 
+  var image = new Image();
+
+  image.onload = updateSlide;
+  image.onerror = updateSlide;
+  image.src = bg || '';
+
+  if (!bg) updateSlide();
+}
+
+function setHeroContent(items, type) {
+  if (!items || !items.length) return;
+
+  stopHeroAutoplay();
+
+  heroSlides = items
+    .filter(function (item) {
+      return !!backdropUrl(item);
+    })
+    .slice(0, 5)
+    .map(function (item) {
+      return {
+        item: item,
+        key: _storeItem(item),
+        type: type
+      };
+    });
+
+  if (!heroSlides.length) return;
+
+  heroCurrentIndex = 0;
+
+  showHeroSlide(0);
+  startHeroAutoplay();
+}
+
+// Hero navigation
+(function initHeroNavigation() {
+  var prev = document.getElementById('heroPrev');
+  var next = document.getElementById('heroNext');
+
+  if (prev) {
+    prev.addEventListener('click', function () {
+      if (!heroSlides.length) return;
+      showHeroSlide(heroCurrentIndex - 1);
+      startHeroAutoplay();
+    });
+  }
+
+  if (next) {
+    next.addEventListener('click', function () {
+      if (!heroSlides.length) return;
+      showHeroSlide(heroCurrentIndex + 1);
+      startHeroAutoplay();
+    });
+  }
+
+  document.querySelectorAll('.hero-indicator').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var index = Number(btn.dataset.slide);
+
+      if (!Number.isInteger(index) || index < 0 || index >= heroSlides.length) {
+        return;
+      }
+
+      showHeroSlide(index);
+      startHeroAutoplay();
+    });
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      stopHeroAutoplay();
+    } else {
+      startHeroAutoplay();
+    }
+  });
+})();
+
+
   function setHeroLoading() {
+    stopHeroAutoplay();
     document.getElementById('heroImage').style.backgroundImage = 'none';
     var loadingLabel = currentTab === 'tv' ? 'series'
       : (currentTab === 'tunisia' ? 'Tunisia movies' : 'movies');
