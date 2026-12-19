@@ -68,6 +68,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   }
 
   function posterUrl(item) {
+    if (item && item.posterUrl) return item.posterUrl;
     return item && item.poster_path ? TMDB.IMG + item.poster_path : NO_POSTER;
   }
 
@@ -127,6 +128,12 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   var playerUi = PlayerUI.create(player, { onClose: closePlayer });
   window.KtvPlayer = player;
   window.KtvPlayerUI = playerUi;
+  window.KtvHistory = {
+    open: function (contentId, restart) { return openHistoryRecord(contentId, !!restart); },
+    remove: function (contentId) { return removeHistoryRecord(contentId); },
+    clear: function () { return clearWatchHistory(); },
+    refresh: function () { return renderPersonalSections(); }
+  };
 
   // Tunisia-only fallback link. It is added only while a Tunisia title is
   // active and only to the error panel; no other playback path is affected.
@@ -170,6 +177,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   }
 
   function closePlayer() {
+    if (player && typeof player.saveProgressNow === 'function') player.saveProgressNow();
     player.close();
     if (window.Tunisia) Tunisia.endPlayback();
     playerUi.close();
@@ -183,6 +191,16 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
   function playLinks(links, title, opts) {
     openModal();
     return player.open(links, title, opts || {});
+  }
+
+  // Only these fields cross into the player. Signed stream URLs, FebBox
+  // credentials, and browsing history are never passed to the resolver.
+  function pickPlaybackExtras(opts) {
+    var out = {};
+    ['resumeAt', 'restart', 'contentId', 'seriesTitle', 'episodeName'].forEach(function (key) {
+      if (opts && Object.prototype.hasOwnProperty.call(opts, key)) out[key] = opts[key];
+    });
+    return out;
   }
 
 
@@ -293,7 +311,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     }
   }
 
-  async function playEpisode(season, episode, epName) {
+  async function playEpisode(season, episode, epName, extraOpts) {
     if (!_tvContext) return;
     openModal();
     _tvContext.currentSeason = season;
@@ -307,9 +325,19 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
         season: season,
         episode: episode
       });
-      await playLinks(links, _tvContext.title + ' · S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0'), {
-        type: 'tv', tmdbId: _tvContext.tmdbId, season: season, episode: episode
-      });
+      var opts = {
+        type: 'tv',
+        tmdbId: _tvContext.tmdbId,
+        title: _tvContext.title,
+        seriesTitle: _tvContext.title,
+        episodeName: epName || '',
+        year: _tvContext.year,
+        poster: posterUrl(_cardItems[_tvContext.key] || {}),
+        season: season,
+        episode: episode
+      };
+      Object.assign(opts, extraOpts || {});
+      await playLinks(links, _tvContext.title + ' · S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0'), opts);
     } catch (err) {
       showPlaybackError(err.message || 'Episode not found');
     }
@@ -373,9 +401,18 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
         var links = await Resolver.resolveEpisode({
           title: title, year: year, season: season, episode: episode
         });
-        await playLinks(links, title + ' · S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0'), {
-          type: 'tv', tmdbId: item.id, season: season, episode: episode
-        });
+        await playLinks(links, title + ' · S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0'), Object.assign({
+          type: 'tv',
+          tmdbId: item.id,
+          title: title,
+          seriesTitle: title,
+          episodeName: opts.episodeName || '',
+          year: year,
+          poster: item.posterUrl || posterUrl(item),
+          season: season,
+          episode: episode,
+          imdbId: opts.imdbId || ''
+        }, pickPlaybackExtras(opts)));
       } catch (err) {
         showPlaybackError(err.message || 'Episode not found');
       }
@@ -383,7 +420,14 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
       document.getElementById('episodePanel').hidden = true;
       try {
         var movieLinks = await Resolver.resolveMovie({ title: title, year: year });
-        await playLinks(movieLinks, title, { type: 'movie', tmdbId: item.id });
+        await playLinks(movieLinks, title, Object.assign({
+          type: 'movie',
+          tmdbId: item.id,
+          title: title,
+          year: year,
+          poster: item.posterUrl || posterUrl(item),
+          imdbId: opts.imdbId || ''
+        }, pickPlaybackExtras(opts)));
       } catch (err) {
         showPlaybackError(err.message || 'Movie not found');
       }
@@ -612,6 +656,228 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     return section;
   }
 
+  // ── Local watch history rails ───────────────────────────────────
+  function storageRepositories() {
+    return typeof WatchStorage !== 'undefined' && !!WatchStorage &&
+      typeof WatchProgressRepository !== 'undefined' && !!WatchProgressRepository &&
+      typeof WatchHistoryRepository !== 'undefined' && !!WatchHistoryRepository;
+  }
+
+  function formatWatchedDate(ts) {
+    var time = Number(ts);
+    if (!Number.isFinite(time) || time <= 0) return 'Recently';
+    var diff = Date.now() - time;
+    if (diff < 60000) return 'Just now';
+    if (diff < 3600000) return Math.floor(diff / 60000) + 'm ago';
+    if (diff < 86400000) return Math.floor(diff / 3600000) + 'h ago';
+    if (diff < 604800000) return Math.floor(diff / 86400000) + 'd ago';
+    try { return new Date(time).toLocaleDateString(); } catch (e) { return 'Earlier'; }
+  }
+
+  function episodeLabel(record) {
+    if (record.type !== 'episode') return formatWatchedDate(record.lastWatchedAt);
+    return 'S' + String(record.season || 0).padStart(2, '0') +
+      'E' + String(record.episode || 0).padStart(2, '0') +
+      (record.episodeName ? ' · ' + record.episodeName : '') +
+      ' · ' + formatWatchedDate(record.lastWatchedAt);
+  }
+
+  function itemForRecord(record) {
+    var title = record.type === 'episode' ? (record.seriesTitle || record.title) : record.title;
+    var item = {
+      id: Number(record.tmdbId),
+      title: title,
+      name: title,
+      media_type: record.type === 'episode' ? 'tv' : 'movie',
+      poster_path: '',
+      posterUrl: record.poster || ''
+    };
+    if (record.year) {
+      item.release_date = record.year;
+      item.first_air_date = record.year;
+    }
+    return item;
+  }
+
+  function createHistoryCard(record, mode) {
+    var title = record.type === 'episode' ? (record.seriesTitle || record.title) : record.title;
+    var item = itemForRecord(record);
+    var key = _storeItem(item);
+    var percent = Math.max(0, Math.min(100, Math.round((record.progress || 0) * 100)));
+    var detail = episodeLabel(record);
+    var actions = mode === 'continue'
+      ? '<button type="button" class="history-action primary" data-history-action="resume">Resume</button>' +
+        '<button type="button" class="history-action" data-history-action="restart">Restart</button>' +
+        '<button type="button" class="history-action icon" data-history-action="remove-progress" aria-label="Remove from Continue Watching">×</button>'
+      : '<button type="button" class="history-action primary" data-history-action="resume">Watch</button>' +
+        '<button type="button" class="history-action" data-history-action="restart">Restart</button>' +
+        '<button type="button" class="history-action icon" data-history-action="remove" aria-label="Remove from history">×</button>';
+
+    var card = document.createElement('article');
+    card.className = 'poster-card history-card';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', escapeHtml(title + ' · ' + detail));
+    card.dataset.historyKey = String(key);
+    card.dataset.contentId = record.contentId;
+    card.innerHTML =
+      '<div class="poster-skeleton"></div>' +
+      '<img src="' + escapeHtml(record.poster || NO_POSTER) + '" alt="' + escapeHtml(title) + '" loading="lazy" ' +
+        'onload="this.parentElement.classList.add(\'is-loaded\')" ' +
+        'onerror="this.parentElement.classList.add(\'is-loaded\');this.src=\'' + NO_POSTER + '\'">' +
+      '<span class="poster-type">' + (record.type === 'episode' ? 'EPISODE' : 'MOVIE') + '</span>' +
+      '<div class="poster-overlay"><h3>' + escapeHtml(title) + '</h3>' + actions + '</div>' +
+      '<div class="history-meta"><strong>' + escapeHtml(title) + '</strong>' +
+        '<span>' + escapeHtml(detail) + '</span></div>' +
+      '<div class="history-progress" aria-label="' + percent + '% watched">' +
+        '<span style="width:' + percent + '%"></span></div>';
+    return card;
+  }
+
+  function buildPersonalSection(title, rows, mode) {
+    var section = document.createElement('section');
+    section.className = 'content-section personal-section';
+    section.dataset.personalSection = mode;
+
+    var clearButton = mode === 'recent'
+      ? '<button type="button" class="history-clear" data-history-action="clear">Clear history</button>'
+      : '';
+    section.innerHTML =
+      '<div class="section-heading">' +
+        '<div><h2>' + escapeHtml(title) + '</h2><span class="section-count">' + rows.length + ' titles</span></div>' +
+        '<div class="section-heading-actions">' + clearButton +
+          '<div class="rail-arrows">' +
+            '<button type="button" class="rail-arrow" data-dir="left" tabindex="0" aria-label="Scroll left"><i class="fas fa-chevron-left"></i></button>' +
+            '<button type="button" class="rail-arrow" data-dir="right" tabindex="0" aria-label="Scroll right"><i class="fas fa-chevron-right"></i></button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="poster-rail">' +
+        (rows.length ? '' : '<div class="rail-empty">Nothing here yet. Start watching to build your list.</div>') +
+      '</div>';
+
+    var rail = section.querySelector('.poster-rail');
+    rows.forEach(function (record) { rail.appendChild(createHistoryCard(record, mode)); });
+    section.querySelectorAll('.rail-arrow').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var amount = Math.max(240, rail.clientWidth * 0.8);
+        rail.scrollBy({ left: btn.dataset.dir === 'left' ? -amount : amount, behavior: 'smooth' });
+      });
+    });
+
+    function handleClick(event) {
+      var target = event.target;
+      var actionEl = target.closest ? target.closest('[data-history-action]') : null;
+      var clearEl = target.closest ? target.closest('.history-clear') : null;
+      if (clearEl) {
+        event.preventDefault();
+        clearWatchHistory();
+        return;
+      }
+      var card = target.closest ? target.closest('.history-card') : null;
+      if (!card || !section.contains(card)) return;
+      event.preventDefault();
+      var contentId = card.dataset.contentId;
+      var action = actionEl ? actionEl.dataset.historyAction : 'resume';
+      if (action === 'remove') removeHistoryRecord(contentId);
+      else if (action === 'remove-progress') removeContinueRecord(contentId);
+      else if (action === 'restart') openHistoryRecord(contentId, true);
+      else openHistoryRecord(contentId, false);
+    }
+
+    function handleKey(event) {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (!event.target.classList || !event.target.classList.contains('history-card')) return;
+      event.preventDefault();
+      openHistoryRecord(event.target.dataset.contentId, false);
+    }
+
+    section.addEventListener('click', handleClick);
+    section.addEventListener('keydown', handleKey);
+    return section;
+  }
+
+  function renderPersonalSections() {
+    if (!storageRepositories() || currentTab === 'tunisia' || _searchState.query) {
+      return Promise.resolve();
+    }
+    return Promise.all([
+      WatchProgressRepository.list(),
+      WatchHistoryRepository.list()
+    ]).then(function (lists) {
+      var unfinished = (lists[0] || []).filter(function (record) {
+        return !record.completed && record.progress > 0.002;
+      }).slice(0, 20);
+      var recent = (lists[1] || []).slice(0, 20);
+
+      Array.prototype.slice.call(mainContent.querySelectorAll('[data-personal-section]'))
+        .forEach(function (old) {
+          if (old.parentNode) old.parentNode.removeChild(old);
+        });
+
+      var fragment = document.createDocumentFragment();
+      fragment.appendChild(buildPersonalSection('Continue Watching', unfinished, 'continue'));
+      fragment.appendChild(buildPersonalSection('Recently Watched', recent, 'recent'));
+
+      var firstRegular = mainContent.querySelector('.content-section') ||
+        mainContent.querySelector('.poster-grid') || mainContent.firstChild;
+      if (firstRegular) mainContent.insertBefore(fragment, firstRegular);
+      else mainContent.appendChild(fragment);
+    }).catch(function () {});
+  }
+
+  function openHistoryRecord(contentId, restart) {
+    if (!storageRepositories()) return Promise.resolve(false);
+    return WatchHistoryRepository.get(contentId).then(function (record) {
+      return record || WatchProgressRepository.get(contentId);
+    }).then(function (record) {
+      if (!record) return false;
+      if (restart) WatchProgressRepository.remove(contentId);
+      var key = _storeItem(itemForRecord(record));
+      var opts = {
+        resumeAt: (restart || record.completed) ? 0 : record.position,
+        restart: !!restart,
+        contentId: record.contentId,
+        seriesTitle: record.seriesTitle || record.title,
+        episodeName: record.episodeName || '',
+        year: record.year,
+        poster: record.poster
+      };
+      if (record.type === 'episode') {
+        opts.season = record.season;
+        opts.episode = record.episode;
+        opts.details = { seasons: [{ season_number: record.season }] };
+        return startPlayback(key, 'tv', opts);
+      }
+      return startPlayback(key, 'movie', opts);
+    }).catch(function () { return false; });
+  }
+
+  function removeHistoryRecord(contentId) {
+    if (!storageRepositories()) return Promise.resolve(false);
+    return WatchHistoryRepository.remove(contentId).then(function () {
+      return renderPersonalSections();
+    }).catch(function () { return false; });
+  }
+
+  function removeContinueRecord(contentId) {
+    if (!storageRepositories()) return Promise.resolve(false);
+    return WatchProgressRepository.remove(contentId).then(function () {
+      return renderPersonalSections();
+    }).catch(function () { return false; });
+  }
+
+  function clearWatchHistory() {
+    if (!storageRepositories()) return Promise.resolve(false);
+    var confirmed = window.confirm
+      ? window.confirm('Clear all watch history and playback progress? Subtitle and player preferences will be kept.')
+      : true;
+    if (!confirmed) return Promise.resolve(false);
+    return WatchHistoryRepository.clearAll().then(function () {
+      return renderPersonalSections();
+    }).catch(function () { return false; });
+  }
+
 
 var heroSlides = [];
 var heroCurrentIndex = 0;
@@ -779,6 +1045,7 @@ function setHeroContent(items, type) {
     if (heroItem) setHeroContent([heroItem], 'tunisia');
     mainContent.innerHTML = '';
     mainContent.appendChild(createSection('Tunisia Movies', items, 'tunisia'));
+    renderPersonalSections();
     var rail = mainContent.querySelector('.poster-rail');
     if (rail) rail.scrollLeft = scrollLeft;
   }
@@ -819,6 +1086,7 @@ function setHeroContent(items, type) {
     setHeroLoading();
     mainContent.innerHTML = '';
     sections.forEach(function (s) { mainContent.appendChild(createSkeletonSection(s.title)); });
+    renderPersonalSections();
 
     var results = await Promise.all(sections.map(async function (s) {
       try {
@@ -836,6 +1104,7 @@ function setHeroContent(items, type) {
     sections.forEach(function (s, i) {
       mainContent.appendChild(createSection(s.title, results[i], tab));
     });
+    renderPersonalSections();
   }
 
   tabBtns.forEach(function (btn) {
@@ -932,6 +1201,10 @@ function setHeroContent(items, type) {
     if (detailsModal && !detailsModal.hidden) closeDetails();
   });
 
+
+  if (typeof WatchStorage !== 'undefined' && WatchStorage && typeof WatchStorage.onChange === 'function') {
+    WatchStorage.onChange(function () { renderPersonalSections(); });
+  }
 
   var initialQuery = (params.get('q') || '').trim();
   if (initialQuery) {

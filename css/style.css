@@ -829,3 +829,97 @@ a { text-decoration: none; }
         transition: none !important;
     }
 }
+
+/* Local Continue Watching / Recently Watched rails reuse the poster cards. */
+.personal-section .section-heading-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.history-card {
+    position: relative;
+    min-width: 190px;
+    padding-bottom: 58px;
+}
+
+.history-card .poster-overlay {
+    bottom: 58px;
+}
+
+.history-card .poster-overlay h3 {
+    margin-bottom: 8px;
+    font-size: 0.95rem;
+}
+
+.history-action,
+.history-clear {
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.65);
+    color: #fff;
+    cursor: pointer;
+    font-size: 0.72rem;
+    padding: 5px 10px;
+    white-space: nowrap;
+}
+
+.history-action.primary {
+    background: #e50914;
+    border-color: #e50914;
+}
+
+.history-action.icon {
+    font-size: 1rem;
+    line-height: 1;
+    padding: 3px 8px;
+}
+
+.history-action:hover,
+.history-clear:hover {
+    background: rgba(229, 9, 20, 0.9);
+}
+
+.history-meta {
+    bottom: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    left: 10px;
+    overflow: hidden;
+    position: absolute;
+    right: 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.history-meta strong {
+    font-size: 0.82rem;
+}
+
+.history-meta span {
+    color: #b9b9b9;
+    font-size: 0.7rem;
+}
+
+.history-progress {
+    background: rgba(255, 255, 255, 0.18);
+    bottom: 12px;
+    height: 4px;
+    left: 10px;
+    overflow: hidden;
+    position: absolute;
+    right: 10px;
+}
+
+.history-progress span {
+    background: #e50914;
+    display: block;
+    height: 100%;
+}
+
+@media (max-width: 576px) {
+    .history-card {
+        min-width: 165px;
+    }
+}

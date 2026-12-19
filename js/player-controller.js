@@ -6,6 +6,7 @@
  */
 var PlayerController = (function () {
   var QUALITY_PREF_KEY = 'ktv_quality_pref';
+  var LANG_KEY = 'ktv_sub_lang';
   var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
   function storageGet(key) {
@@ -16,6 +17,37 @@ var PlayerController = (function () {
   }
   function storageRemove(key) {
     try { localStorage.removeItem(key); } catch (e) {}
+  }
+  function preferencesApi() {
+    if (typeof PreferencesRepository !== 'undefined' &&
+        PreferencesRepository &&
+        typeof PreferencesRepository.getLegacy === 'function') {
+      return PreferencesRepository;
+    }
+    return null;
+  }
+  function prefGetLegacy(key) {
+    var api = preferencesApi();
+    if (api) {
+      try { return api.getLegacy(key) || ''; } catch (e) {}
+    }
+    return storageGet(key);
+  }
+  function prefSet(key, value) {
+    var api = preferencesApi();
+    if (api && typeof api.setPlayerPreference === 'function') {
+      var name = key === QUALITY_PREF_KEY ? 'quality'
+        : (key === LANG_KEY ? 'subtitleLanguage' : '');
+      if (name) {
+        try { api.setPlayerPreference(name, value); } catch (e) {}
+      }
+    }
+    if (value === '') storageRemove(key);
+    else storageSet(key, value);
+  }
+  function positiveInt(value) {
+    var n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
   }
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
@@ -48,6 +80,49 @@ var PlayerController = (function () {
              : m + ':' + String(s).padStart(2, '0');
   }
 
+  // Local IDs are derived from the existing TMDB data model, never from a
+  // title alone. Signed stream URLs and credentials never enter this object.
+  function buildContent(opts, title) {
+    opts = opts || {};
+    if (opts.contentId && /^tmdb:(movie|tv):\d+/i.test(String(opts.contentId))) {
+      var isEpisodeId = /:s\d+e\d+$/i.test(String(opts.contentId));
+      return {
+        contentId: String(opts.contentId),
+        type: isEpisodeId ? 'episode' : 'movie',
+        tmdbId: String(opts.contentId).split(':')[2],
+        title: String(opts.title || title || 'Untitled'),
+        seriesTitle: String(opts.seriesTitle || opts.title || ''),
+        episodeName: String(opts.episodeName || ''),
+        year: String(opts.year || ''),
+        poster: String(opts.poster || ''),
+        season: positiveInt(opts.season),
+        episode: positiveInt(opts.episode)
+      };
+    }
+
+    var tmdbId = opts.tmdbId || opts.id;
+    if (!tmdbId) return null;
+    var type = (opts.type === 'tv' || opts.type === 'episode') ? 'episode' : 'movie';
+    var season = positiveInt(opts.season);
+    var episode = positiveInt(opts.episode);
+    if (type === 'episode' && (!season || !episode)) return null;
+
+    return {
+      contentId: type === 'episode'
+        ? 'tmdb:tv:' + tmdbId + ':s' + season + 'e' + episode
+        : 'tmdb:movie:' + tmdbId,
+      type: type,
+      tmdbId: String(tmdbId),
+      title: String(opts.title || title || 'Untitled'),
+      seriesTitle: type === 'episode' ? String(opts.seriesTitle || opts.title || title || '') : '',
+      episodeName: type === 'episode' ? String(opts.episodeName || '') : '',
+      year: String(opts.year || ''),
+      poster: String(opts.poster || ''),
+      season: season,
+      episode: episode
+    };
+  }
+
   function create(options) {
     options = options || {};
     var video = options.video || document.getElementById('playerVideo');
@@ -59,6 +134,12 @@ var PlayerController = (function () {
     var desiredAudio = null;
     var switchingAudio = false;
     var toastTimer = null;
+    var currentContent = null;
+    var lastSavedAt = 0;
+    var lastSavedPosition = 0;
+    var resumeTarget = 0;
+    var resumeApplied = true;
+    var resumeOwner = 0;
 
     var state = {
       title: '',
@@ -73,7 +154,7 @@ var PlayerController = (function () {
       hint: '',
       qualityLabel: '',
       qualityDisplay: '—',
-      remembered: !!storageGet(QUALITY_PREF_KEY),
+      remembered: !!prefGetLegacy(QUALITY_PREF_KEY),
       currentTime: 0,
       duration: 0,
       buffered: 0,
@@ -163,6 +244,72 @@ var PlayerController = (function () {
       emitState();
     }
 
+    function progressRecord() {
+      if (!currentContent) return null;
+      var position = Number(video.currentTime);
+      var duration = Number(video.duration);
+      if (!Number.isFinite(position) || position < 0) return null;
+      if (!Number.isFinite(duration) || duration <= 0) return null;
+      var now = Date.now();
+      var percent = clamp(position / duration, 0, 1);
+      var record = {};
+      Object.keys(currentContent).forEach(function (key) { record[key] = currentContent[key]; });
+      record.position = Math.min(position, duration);
+      record.duration = duration;
+      record.progress = percent;
+      record.completed = state.status === 'ended' || percent >= 0.9;
+      record.lastWatchedAt = now;
+      return record;
+    }
+
+    function saveProgress(force) {
+      if (!currentContent || typeof WatchProgressRepository === 'undefined' || !WatchProgressRepository) return;
+      var record = progressRecord();
+      if (!record) return;
+      if (record.position < 0.5 && record.completed !== true) return;
+      var now = Date.now();
+      if (!force && (now - lastSavedAt < 12000 || Math.abs(record.position - lastSavedPosition) < 1)) return;
+      lastSavedAt = now;
+      lastSavedPosition = record.position;
+      // Never await IndexedDB on the playback path.
+      Promise.resolve(WatchProgressRepository.save(record)).then(function (saved) {
+        if (!saved || typeof WatchHistoryRepository === 'undefined' || !WatchHistoryRepository) return false;
+        return WatchHistoryRepository.upsert(record);
+      }).catch(function () {});
+    }
+
+    function saveProgressNow() {
+      saveProgress(true);
+    }
+
+    function tryResume() {
+      if (resumeApplied || !resumeTarget || resumeOwner !== token) return;
+      var duration = Number(video.duration);
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      // Completed items and invalid positions are never resumed.
+      if (resumeTarget <= 0 || resumeTarget >= duration - 3) {
+        resumeApplied = true;
+        return;
+      }
+      var target = Math.min(resumeTarget, duration - 3);
+      try {
+        video.currentTime = target;
+        resumeApplied = true;
+        updateTime();
+        notice('Resumed from ' + formatTime(target));
+      } catch (e) {
+        resumeApplied = true;
+      }
+    }
+
+    function onPageHide() {
+      saveProgress(true);
+    }
+    function onDurationChange() { updateTime(); tryResume(); }
+    function onLoadedMetadata() { updateTime(); tryResume(); }
+    function onCanPlayResume() { onPlay(); tryResume(); }
+    function onSeeked() { updateTime(); saveProgress(true); }
+
     function updateTime() {
       state.currentTime = video.currentTime || 0;
       state.duration = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
@@ -171,6 +318,7 @@ var PlayerController = (function () {
         try { end = video.buffered.end(video.buffered.length - 1); } catch (e) {}
       }
       state.buffered = state.duration ? clamp(end / state.duration, 0, 1) : 0;
+      saveProgress(false);
       emit('timeupdate', snapshot());
     }
 
@@ -183,6 +331,7 @@ var PlayerController = (function () {
     function onPause() {
       if (state.status === 'error' || state.status === 'ended') return;
       state.status = 'paused';
+      saveProgress(true);
       emitState();
     }
     function onWaiting() {
@@ -192,6 +341,8 @@ var PlayerController = (function () {
     }
     function onEnded() {
       state.status = 'ended';
+      state.currentTime = state.duration || (video.duration || 0);
+      saveProgress(true);
       emit('ended', snapshot());
       emitState();
     }
@@ -212,18 +363,23 @@ var PlayerController = (function () {
 
     video.addEventListener('timeupdate', updateTime);
     video.addEventListener('progress', updateTime);
-    video.addEventListener('durationchange', updateTime);
-    video.addEventListener('loadedmetadata', updateTime);
+    video.addEventListener('durationchange', onDurationChange);
+    video.addEventListener('loadedmetadata', onLoadedMetadata);
+    video.addEventListener('canplay', onCanPlayResume);
+    video.addEventListener('seeked', onSeeked);
     video.addEventListener('play', onPlay);
     video.addEventListener('playing', onPlay);
     video.addEventListener('pause', onPause);
     video.addEventListener('waiting', onWaiting);
-    video.addEventListener('canplay', onPlay);
     video.addEventListener('ended', onEnded);
     video.addEventListener('volumechange', onVolume);
     video.addEventListener('ratechange', onRate);
     document.addEventListener('fullscreenchange', onFullscreen);
     document.addEventListener('webkitfullscreenchange', onFullscreen);
+    document.addEventListener('pagehide', onPageHide);
+    if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+      window.addEventListener('beforeunload', onPageHide);
+    }
 
     function markQuality(index, url) {
       state.selectedIndex = index;
@@ -300,6 +456,9 @@ var PlayerController = (function () {
         var style = Subtitles.applyStyle();
         state.subtitleSize = style.size;
         state.subtitleBackground = style.background;
+        // A saved language (including Off) always wins over the Arabic default.
+        var savedLanguage = prefGetLegacy(LANG_KEY) || '';
+        var savedEnabled = savedLanguage !== 'off';
         subs = Subtitles.attach(video, meta, function (status, name, info) {
           if (myToken !== token) return;
           state.subtitleStatus = status;
@@ -314,13 +473,14 @@ var PlayerController = (function () {
           emit('subtitlechange', snapshot());
           emitState();
         }, {
-          enabled: true,
-          language: state.subtitleLanguage
+          enabled: savedEnabled,
+          language: savedEnabled ? (savedLanguage || state.subtitleLanguage) : state.subtitleLanguage
         });
       });
     }
 
     function open(links, title, opts) {
+      saveProgress(true);
       var myToken = ++token;
       opts = opts || {};
       if (!opts.title) opts.title = title || '';
@@ -346,8 +506,20 @@ var PlayerController = (function () {
       state.subtitleLanguages = [];
       state.subtitleChoices = [];
       state.subtitleSelectedId = '';
-      state.subtitleLanguage = storageGet('ktv_sub_lang') || '';
-      state.remembered = !!storageGet(QUALITY_PREF_KEY);
+      state.subtitleLanguage = prefGetLegacy(LANG_KEY) || '';
+      state.remembered = !!prefGetLegacy(QUALITY_PREF_KEY);
+
+      currentContent = buildContent(opts, state.title);
+      lastSavedAt = 0;
+      lastSavedPosition = 0;
+      resumeOwner = myToken;
+      resumeApplied = true;
+      resumeTarget = 0;
+      if (currentContent && !opts.restart) {
+        var savedPosition = Number(opts.resumeAt);
+        if (Number.isFinite(savedPosition) && savedPosition > 0) resumeTarget = savedPosition;
+      }
+      resumeApplied = !resumeTarget;
       emitState();
 
       if (!state.links.length) {
@@ -358,7 +530,7 @@ var PlayerController = (function () {
       return MediaPlayer.estimateNetworkTier().then(function (tier) {
         if (myToken !== token) return false;
         state.tier = tier;
-        var saved = storageGet(QUALITY_PREF_KEY);
+        var saved = prefGetLegacy(QUALITY_PREF_KEY);
         var prefIndex = findQualityIndex(state.links, saved);
         var index = prefIndex >= 0 ? prefIndex : MediaPlayer.chooseDefault(state.links, tier);
         index = clamp(index, 0, state.links.length - 1);
@@ -416,6 +588,8 @@ var PlayerController = (function () {
       var link = state.links[index];
       if (link.url === state.selectedUrl) return false;
 
+      // Preserve the exact position and subtitle state across a quality switch.
+      saveProgress(true);
       desiredAudio = captureAudioSelection();
       state.selectedUrl = link.url;
       state.selectedIndex = index;
@@ -438,11 +612,11 @@ var PlayerController = (function () {
     function rememberQuality(on) {
       if (on) {
         if (!state.qualityLabel) return false;
-        storageSet(QUALITY_PREF_KEY, state.qualityLabel);
+        prefSet(QUALITY_PREF_KEY, state.qualityLabel);
       } else {
-        storageRemove(QUALITY_PREF_KEY);
+        prefSet(QUALITY_PREF_KEY, '');
       }
-      state.remembered = !!storageGet(QUALITY_PREF_KEY);
+      state.remembered = !!prefGetLegacy(QUALITY_PREF_KEY);
       emitState();
       return true;
     }
@@ -463,7 +637,9 @@ var PlayerController = (function () {
     function seekTo(seconds) {
       if (!isFinite(state.duration) || state.duration <= 0) return;
       video.currentTime = clamp(seconds, 0, state.duration);
+      resumeApplied = true;
       updateTime();
+      saveProgress(true);
     }
     function skip(delta) { seekTo((video.currentTime || 0) + Number(delta || 0)); }
     function setVolume(value) {
@@ -549,7 +725,11 @@ var PlayerController = (function () {
     }
 
     function close() {
+      saveProgress(true);
       token += 1;
+      currentContent = null;
+      resumeTarget = 0;
+      resumeApplied = true;
       if (player) { player.destroy(); player = null; }
       if (subs) { subs.destroy(); subs = null; }
       if (unsubscribeAudio) { unsubscribeAudio(); unsubscribeAudio = null; }
@@ -565,18 +745,23 @@ var PlayerController = (function () {
       close();
       video.removeEventListener('timeupdate', updateTime);
       video.removeEventListener('progress', updateTime);
-      video.removeEventListener('durationchange', updateTime);
-      video.removeEventListener('loadedmetadata', updateTime);
+      video.removeEventListener('durationchange', onDurationChange);
+      video.removeEventListener('loadedmetadata', onLoadedMetadata);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('playing', onPlay);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('waiting', onWaiting);
-      video.removeEventListener('canplay', onPlay);
+      video.removeEventListener('canplay', onCanPlayResume);
+      video.removeEventListener('seeked', onSeeked);
       video.removeEventListener('ended', onEnded);
       video.removeEventListener('volumechange', onVolume);
       video.removeEventListener('ratechange', onRate);
       document.removeEventListener('fullscreenchange', onFullscreen);
       document.removeEventListener('webkitfullscreenchange', onFullscreen);
+      document.removeEventListener('pagehide', onPageHide);
+      if (typeof window !== 'undefined' && window && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('beforeunload', onPageHide);
+      }
     }
 
     state.volume = typeof video.volume === 'number' ? video.volume : 1;
@@ -601,6 +786,7 @@ var PlayerController = (function () {
       open: open,
       close: close,
       destroy: destroy,
+      saveProgressNow: saveProgressNow,
       showError: showError,
       notice: notice,
       play: play,

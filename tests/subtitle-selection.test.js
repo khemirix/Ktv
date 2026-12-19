@@ -7,6 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'subtitles.js'), 'utf8');
+const PREFERENCES_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'js', 'preferences.js'), 'utf8');
 
 function makeEl(tag, id) {
   const el = {
@@ -87,6 +88,7 @@ function createContext(fetchImpl) {
   };
   sandbox.Resolver = sandbox.window.Resolver;
   vm.createContext(sandbox);
+  vm.runInContext(PREFERENCES_SOURCE, sandbox, { filename: 'preferences.js' });
   vm.runInContext(SOURCE, sandbox, { filename: 'subtitles.js' });
   return { sandbox, documentStub, storage };
 }
@@ -187,7 +189,7 @@ test('search sends title metadata and derives languages from real results', asyn
   assert.equal(data.results.length, RESULTS.length);
 });
 
-test('attach shows dynamic languages, all choices, and never auto-downloads', async () => {
+test('attach auto-selects Arabic for a first-time visitor and supports manual choices', async () => {
   const fetchImpl = jsonFetch(RESULTS);
   const ctx = createContext(fetchImpl);
   const video = makeEl('video');
@@ -195,29 +197,37 @@ test('attach shows dynamic languages, all choices, and never auto-downloads', as
   const reports = [];
   const manager = ctx.sandbox.Subtitles.attach(video, {
     imdbId: 'tt1234567', type: 'movie', title: 'Film'
-  }, (status, name, info) => reports.push({ status, name, info }), { language: 'ar' });
+  }, (status, name, info) => reports.push({ status, name, info }), {});
+  await flush();
   await flush();
 
-  assert.equal(reports[reports.length - 1].status, 'none');
-  assert.equal(video.children.length, 0, 'no track is attached before the user chooses');
+  assert.equal(reports[reports.length - 1].status, 'on', 'Arabic is selected automatically');
+  assert.equal(video.children.length, 1, 'only the selected track is attached');
   const languages = reports[reports.length - 1].info.languages;
   assert.ok(languages.some((lang) => lang.code === 'fr'));
   assert.ok(languages.some((lang) => lang.code === 'zu'));
   assert.equal(languages.find((lang) => lang.code === 'fr').count, 4);
   assert.ok(languages.every((lang) => lang.count > 0), 'no zero-count languages');
   assert.equal(reports[reports.length - 1].info.choices.length, 1);
+  assert.equal(video.children[0].srclang, 'ar');
+  assert.equal(manager.getState().language, 'ar');
+  assert.equal(ctx.sandbox.PreferencesRepository.get().subtitleHasSaved, false,
+    'automatic Arabic is not written as a user preference');
 
   assert.equal(manager.setLanguage('fr'), true);
+  await flush();
+  await flush();
   const afterLanguage = reports[reports.length - 1];
-  assert.equal(afterLanguage.status, 'none');
-  assert.equal(video.children.length, 0);
+  assert.equal(afterLanguage.status, 'on');
+  assert.equal(afterLanguage.info.language, 'fr');
   assert.deepEqual(Array.from(afterLanguage.info.choices, (item) => item.id), [
-    'mysubs:fr-1', 'subtitles-website:fr-2', 'mysubs:fr-3', 'subtitles-website:fr-4'
+    'mysubs:fr-1', 'mysubs:fr-3', 'subtitles-website:fr-2', 'subtitles-website:fr-4'
   ]);
   assert.ok(afterLanguage.info.choices.every((item) => item.providerLabel));
   assert.ok(afterLanguage.info.choices.every((item) => item.release));
 
   assert.equal(manager.selectSubtitle('subtitles-website:fr-2'), true);
+  await flush();
   await flush();
   const afterChoice = reports[reports.length - 1];
   assert.equal(afterChoice.status, 'on');
@@ -238,9 +248,12 @@ test('attach shows dynamic languages, all choices, and never auto-downloads', as
   assert.equal(video.textTracks[0].mode, 'showing');
 
   assert.equal(manager.setLanguage('pl'), true);
-  assert.equal(video.children.length, 0, 'changing language detaches the old track');
-  assert.equal(video.textTracks.length, 0, 'old TextTrack is removed');
-  assert.equal(reports[reports.length - 1].status, 'none');
+  await flush();
+  await flush();
+  assert.equal(video.children.length, 1, 'changing language replaces the old track');
+  assert.equal(video.children[0].srclang, 'pl');
+  assert.equal(video.textTracks.length, 1, 'old TextTrack is removed');
+  assert.equal(reports[reports.length - 1].status, 'on');
   assert.equal(reports[reports.length - 1].info.choices.length, 1);
   manager.destroy();
 });
@@ -281,8 +294,10 @@ test('clicking the active language toggles subtitles off and back on', async () 
     imdbId: 'tt1234567', type: 'movie'
   }, (status, name, info) => { last = { status, name, info }; }, {});
   await flush();
+  await flush();
   manager.setLanguage('fr');
-  manager.selectSubtitle('mysubs:fr-1');
+  await flush();
+  await flush();
   assert.equal(last.status, 'on');
   manager.setLanguage('fr');
   assert.equal(last.status, 'off');
@@ -300,7 +315,10 @@ test('selecting the active subtitle again toggles it off', async () => {
     imdbId: 'tt1234567', type: 'movie'
   }, (status, name, info) => { last = { status, name, info }; }, {});
   await flush();
+  await flush();
   manager.selectSubtitle('mysubs:fr-1');
+  await flush();
+  await flush();
   assert.equal(last.status, 'on');
   manager.selectSubtitle('mysubs:fr-1');
   assert.equal(last.status, 'off');
