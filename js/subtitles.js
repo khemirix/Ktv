@@ -214,6 +214,7 @@ var Subtitles = (function () {
       video: video,
       meta: meta || {},
       track: null,
+      trackUrl: '',
       alive: true,
       token: 0,
       status: 'loading',
@@ -242,38 +243,61 @@ var Subtitles = (function () {
       }
     }
 
+    var trackRequest = 0;
+
     function apply() {
       if (!video.textTracks) return;
       for (var i = 0; i < video.textTracks.length; i++) {
-        var active = state.enabled && state.track && video.textTracks[i] === state.track;
+        var active = state.enabled && state.track && video.textTracks[i] === state.track.track;
         try { video.textTracks[i].mode = active ? 'showing' : 'disabled'; } catch (e) {}
       }
     }
 
     function detachTrack() {
+      trackRequest += 1;
       if (state.track && state.track.parentNode) {
         state.track.parentNode.removeChild(state.track);
       }
       state.track = null;
+      if (state.trackUrl) {
+        try { URL.revokeObjectURL(state.trackUrl); } catch (e) {}
+        state.trackUrl = '';
+      }
       // Ensure any track still present in video.textTracks is disabled too.
       apply();
     }
 
     function createTrack(subtitle) {
       detachTrack();
+      var request = trackRequest;
       var track = document.createElement('track');
       track.kind = 'subtitles';
       track.label = subtitle.name || languageLabel(subtitle);
       track.srclang = subtitle.lang || 'en';
       track.default = true;
-      track.src = base() + subtitle.url;
-      video.appendChild(track);
-      state.track = track;
       track.addEventListener('load', apply);
       track.addEventListener('error', function () {
-        if (state.alive) report('none');
+        if (state.alive && request === trackRequest) report('none');
       });
-      apply();
+      state.track = track;
+
+      // Cross-origin <track> URLs are blocked unless the <video> itself is
+      // CORS-enabled, which would also subject direct MP4 streams to CORS.
+      // Fetch the CORS-enabled VTT and load it from a same-origin blob instead.
+      fetch(base() + subtitle.url).then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.text();
+      }).then(function (text) {
+        if (!state.alive || request !== trackRequest || state.track !== track) return;
+        state.trackUrl = URL.createObjectURL(new Blob([text], { type: 'text/vtt;charset=utf-8' }));
+        track.src = state.trackUrl;
+        video.appendChild(track);
+        apply();
+      }).catch(function () {
+        if (!state.alive || request !== trackRequest || state.track !== track) return;
+        state.track = null;
+        report('none');
+      });
     }
 
     function updateChoices() {
@@ -371,10 +395,8 @@ var Subtitles = (function () {
     }
 
     function forceReload() {
-      if (!state.track) return;
-      var src = state.track.getAttribute('src');
-      if (!src) return;
-      state.track.setAttribute('src', src + (src.indexOf('?') === -1 ? '?' : '&') + '_ktv=' + Date.now());
+      if (!state.subtitle) return;
+      createTrack(state.subtitle);
       resync();
     }
 

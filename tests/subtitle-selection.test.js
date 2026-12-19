@@ -28,11 +28,19 @@ function makeEl(tag, id) {
     appendChild(child) {
       this.children.push(child);
       child.parentNode = this;
+      if (this.tagName === 'video' && child.tagName === 'track') {
+        if (!child.track) child.track = makeEl('textTrack');
+        if (!Array.isArray(this.textTracks)) this.textTracks = [];
+        this.textTracks.push(child.track);
+      }
       return child;
     },
     removeChild(child) {
       this.children = this.children.filter((item) => item !== child);
       child.parentNode = null;
+      if (this.tagName === 'video' && child.tagName === 'track' && child.track) {
+        this.textTracks = (this.textTracks || []).filter((track) => track !== child.track);
+      }
       return child;
     },
     setAttribute(name, value) { this.attributes[name] = String(value); },
@@ -70,6 +78,7 @@ function createContext(fetchImpl) {
     },
     URLSearchParams,
     URL,
+    Blob,
     AbortController,
     Date,
     setTimeout,
@@ -117,10 +126,16 @@ const RESULTS = [
   subtitleResult('xx-1', 'subtitles-website', 'zu', 'Film.ZU.one')
 ];
 
+const FILE_TEXT = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSubtitle text\n';
+
 function jsonFetch(results) {
   const calls = [];
   const fn = async (url) => {
-    calls.push(String(url));
+    const href = String(url);
+    calls.push(href);
+    if (href.includes('/api/subtitles/file')) {
+      return { ok: true, status: 200, text: async () => FILE_TEXT };
+    }
     return { ok: true, json: async () => ({
       subtitle: results[0] || null,
       results: results,
@@ -173,7 +188,8 @@ test('search sends title metadata and derives languages from real results', asyn
 });
 
 test('attach shows dynamic languages, all choices, and never auto-downloads', async () => {
-  const ctx = createContext(jsonFetch(RESULTS));
+  const fetchImpl = jsonFetch(RESULTS);
+  const ctx = createContext(fetchImpl);
   const video = makeEl('video');
   video.textTracks = [];
   const reports = [];
@@ -202,17 +218,28 @@ test('attach shows dynamic languages, all choices, and never auto-downloads', as
   assert.ok(afterLanguage.info.choices.every((item) => item.release));
 
   assert.equal(manager.selectSubtitle('subtitles-website:fr-2'), true);
+  await flush();
   const afterChoice = reports[reports.length - 1];
   assert.equal(afterChoice.status, 'on');
   assert.equal(afterChoice.name, 'Film.FR.two');
   assert.equal(video.children.length, 1);
   assert.equal(video.children[0].tagName, 'track');
   assert.equal(video.children[0].srclang, 'fr');
-  assert.equal(video.children[0].src, 'https://api.example/api/subtitles/file?id=fr-2');
+  assert.match(video.children[0].src, /^blob:/, 'track uses a same-origin blob URL');
+  assert.ok(fetchImpl.calls.includes('https://api.example/api/subtitles/file?id=fr-2'));
+  assert.equal(video.textTracks.length, 1);
+  assert.equal(video.children[0].track.mode, 'showing', 'selected TextTrack is showing');
+  assert.equal(video.textTracks[0].mode, 'showing');
   assert.equal(manager.getState().selectedId, 'subtitles-website:fr-2');
+
+  manager.setEnabled(false);
+  assert.equal(video.textTracks[0].mode, 'disabled');
+  manager.setEnabled(true);
+  assert.equal(video.textTracks[0].mode, 'showing');
 
   assert.equal(manager.setLanguage('pl'), true);
   assert.equal(video.children.length, 0, 'changing language detaches the old track');
+  assert.equal(video.textTracks.length, 0, 'old TextTrack is removed');
   assert.equal(reports[reports.length - 1].status, 'none');
   assert.equal(reports[reports.length - 1].info.choices.length, 1);
   manager.destroy();
