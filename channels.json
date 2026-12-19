@@ -1,219 +1,261 @@
 [
-    {
-        "id": 0,
-        "name": "bein Max 1",
-        "category": "Sports",
-        "logo": "https://upload.wikimedia.org/wikipedia/commons/9/9c/The_new_logo_of_beIN_MAX_1_at_2017.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/3230"
-    },
-    {
-        "id": -1,
-        "name": "Bein Max 2",
-        "category": "Sports",
-        "logo": "https://assets.bein.com/mena/sites/3/2015/06/beIN_SPORTS_MAX2_DIGITAL_Mono.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/32476"
-    },
-    {
-        "id": 1,
-        "name": "beIN Sport 1 HD",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_01_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/327"
-    },
-    {
-        "id": 3,
-        "name": "beIN Sport 2 HD",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_02_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/328"
-    },
-    {
-        "id": 4,
-        "name": "beIN Sport 3 HD",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_03_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/329"
-    },
-    {
-        "id": 2,
-        "name": "beIN Sport 4 HD",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_04_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/330"
-    },
-    {
-        "id": 5,
-        "name": "beIN Sports 5",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_05_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/331"
-    },
-    {
-        "id": 6,
-        "name": "beIN Sports 6",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_06_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/332"
-    },
-    {
-        "id": 7,
-        "name": "beIN Sports 7",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_07_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/333"
-    },
-    {
-        "id": 8,
-        "name": "beIN Sports 8",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_08_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/334"
-    },
-    {
-        "id": 9,
-        "name": "beIN Sports News",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_09_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/335"
-    },
-    {
-        "id": 10,
-        "name": "beIN Sports 10",
-        "category": "Sports",
-        "logo": "./css/img/bein/be_in_mena_sports_09_hd.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/336"
-    },
-    {
-        "id": 11,
-        "name": "Tunisia Nat 1",
-        "category": "Tunisia",
-        "logo": "./css/img/bein/watania1.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/388"
-    },
-    {
-        "id": 12,
-        "name": "Tunisia Nat 2",
-        "category": "Tunisia",
-        "logo": "./css/img/bein/watania2.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/389"
-    },
-    {
-        "id": 13,
-        "name": "Nessma TV",
-        "category": "Tunisia",
-        "logo": "https://upload.wikimedia.org/wikipedia/fr/3/3a/Nessma.jpg",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1293227.ts"
-    },
-    {
-        "id": 14,
-        "name": "Al Janoubia TV (TN)",
-        "category": "Sports",
-        "logo": "https://upload.wikimedia.org/wikipedia/fr/6/62/Logo_Al_Janoubiya_TV.png",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1126724.ts"
-    },
-    {
-        "id": 15,
-        "name": "Attassia TV",
-        "category": "Tunisia",
-        "logo": "https://upload.wikimedia.org/wikipedia/fr/6/64/Attessia_TV.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/393"
-    },
-    {
-        "id": 16,
-        "name": "Carthage+",
-        "category": "Tunisia",
-        "logo": "https://upload.wikimedia.org/wikipedia/fr/a/af/Logo-carthageplus.png",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1293063.ts"
-    },
-    {
-        "id": 17,
-        "name": "Elhiwar Ettounsi",
-        "category": "Tunisia",
-        "logo": "https://tanitweb.com/wp-content/uploads/2021/06/hiwar-attounsiya2-Converted.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/390"
-    },
-    {
-        "id": 18,
-        "name": "Hannibal TV",
-        "category": "Tunisia",
-        "logo": "https://upload.wikimedia.org/wikipedia/fr/b/b9/Logo_Hannibal_TV.gif",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1007184.ts"
-    },
-    {
-        "id": 19,
-        "name": "M+ Tunisia",
-        "category": "Tunisia",
-        "logo": "https://upload.wikimedia.org/wikipedia/fr/thumb/f/fb/MTunisia.jpg/250px-MTunisia.jpg",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1240741.ts"
-    },
-    {
-        "id": 20,
-        "name": "AL MUSTAKILA TV (TN)",
-        "category": "Tunisia",
-        "logo": "https://upload.wikimedia.org/wikipedia/commons/b/b0/Almostaqila.jpg",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1232261.ts"
-    },
-    {
-        "id": 21,
-        "name": "Tounesna",
-        "category": "Tunisia",
-        "logo": "https://upload.wikimedia.org/wikipedia/commons/f/fc/Logo_tunisna_rogné.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/395"
-    },
-    {
-        "id": 22,
-        "name": "Alkass 1 HD",
-        "category": "Sports",
-        "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1243942.ts"
-    },
-    {
-        "id": 23,
-        "name": "Alkass 2 HD",
-        "category": "Sports",
-        "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1295823.ts"
-    },
-    {
-        "id": 24,
-        "name": "Alkass 3 HD",
-        "category": "Sports",
-        "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1291774.ts"
-    },
-    {
-        "id": 25,
-        "name": "Alkass 4 HD",
-        "category": "Sports",
-        "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1243945.ts"
-    },
-    {
-        "id": 26,
-        "name": "Alkass 5 HD",
-        "category": "Sports",
-        "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
-        "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1259680.ts"
-    },
-    {
-        "id": 27,
-        "name": "National Geographic Abu Dhabi",
-        "category": "Documentary",
-        "logo": "./css/img/bein/Natgeo.png",
-        "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/17888"
-    },
-    {
-        "id": 28,
-        "name": "test",
-        "category": "test",
-        "logo": "",
-        "stream": "https://cdn154.thechessroom.site/watch/913"
-    },
-    {
-        "id": 29,
-        "name": "bein sport 2026",
-        "category": "test",
-        "logo": "./css/img/bein/be_in_mena_sports_01_hd.png",
-        "stream": "http://diasporaprimetv.ottct.pro:80/habib-haxha321/ET1ARNYXSC/1784937"
-    }
+  {
+    "id": 0,
+    "name": "beIN SPORTS MAX 1",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/bein-sports-1-max-mea.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/835"
+  },
+  {
+    "id": -1,
+    "name": "beIN SPORTS MAX 2",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/bein-sports-2-max-mea.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/836"
+  },
+  {
+    "id": 1,
+    "name": "beIN SPORTS 1",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/beinsports1.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/841"
+  },
+  {
+    "id": 3,
+    "name": "beIN SPORTS 2",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/beinsports2.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/842"
+  },
+  {
+    "id": 4,
+    "name": "beIN SPORTS 3",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/beinsports3.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/843"
+  },
+  {
+    "id": 2,
+    "name": "beIN SPORTS 4",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/beinsports4.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/844"
+  },
+  {
+    "id": 5,
+    "name": "beIN SPORTS 5",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/beinsports5.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/845"
+  },
+  {
+    "id": 6,
+    "name": "beIN SPORTS 6",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/beinsports6.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/846"
+  },
+  {
+    "id": 7,
+    "name": "beIN SPORTS 7",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/beinsports7.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/847"
+  },
+  {
+    "id": 8,
+    "name": "beIN SPORTS 8",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/beinsports8.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/132370"
+  },
+  {
+    "id": 9,
+    "name": "beIN Sports News",
+    "category": "Sports",
+    "logo": "./css/img/bein/be_in_mena_sports_09_hd.png",
+    "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/335"
+  },
+  {
+    "id": 10,
+    "name": "beIN Sports 10",
+    "category": "Sports",
+    "logo": "./css/img/bein/be_in_mena_sports_09_hd.png",
+    "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/336"
+  },
+  {
+    "id": 11,
+    "name": "Tunis Al Wataniya 1",
+    "category": "Tunisia",
+    "logo": "",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/6366"
+  },
+  {
+    "id": 12,
+    "name": "Tunis Al Wataniya 2",
+    "category": "Tunisia",
+    "logo": "",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/6367"
+  },
+  {
+    "id": 13,
+    "name": "Nessma TV",
+    "category": "Tunisia",
+    "logo": "https://upload.wikimedia.org/wikipedia/fr/3/3a/Nessma.jpg",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1293227.ts"
+  },
+  {
+    "id": 14,
+    "name": "Al Janoubia TV (TN)",
+    "category": "Sports",
+    "logo": "https://upload.wikimedia.org/wikipedia/fr/6/62/Logo_Al_Janoubiya_TV.png",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1126724.ts"
+  },
+  {
+    "id": 15,
+    "name": "Attessia Tunisia",
+    "category": "Tunisia",
+    "logo": "https://docdog.top/logo/countries/arab/ATTESIATUNISIA.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/6363"
+  },
+  {
+    "id": 16,
+    "name": "Carthage+",
+    "category": "Tunisia",
+    "logo": "https://upload.wikimedia.org/wikipedia/fr/a/af/Logo-carthageplus.png",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1293063.ts"
+  },
+  {
+    "id": 17,
+    "name": "Elhiwar Ettounsi",
+    "category": "Tunisia",
+    "logo": "https://tanitweb.com/wp-content/uploads/2021/06/hiwar-attounsiya2-Converted.png",
+    "stream": "http://sv.tirav.net:8080/15eb17c66b90/ddf22312454566/390"
+  },
+  {
+    "id": 18,
+    "name": "Hannibal TV",
+    "category": "Tunisia",
+    "logo": "https://upload.wikimedia.org/wikipedia/fr/b/b9/Logo_Hannibal_TV.gif",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1007184.ts"
+  },
+  {
+    "id": 19,
+    "name": "M Tunisia",
+    "category": "Tunisia",
+    "logo": "https://docdog.top/logo/countries/arab/MTUNISIA.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/6364"
+  },
+  {
+    "id": 20,
+    "name": "AL MUSTAKILA TV (TN)",
+    "category": "Tunisia",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/b/b0/Almostaqila.jpg",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1232261.ts"
+  },
+  {
+    "id": 21,
+    "name": "Tunisna",
+    "category": "Tunisia",
+    "logo": "https://docdog.top/logo/countries/ar/TN_TUNISNA.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/130628"
+  },
+  {
+    "id": 22,
+    "name": "Alkass 1 HD",
+    "category": "Sports",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1243942.ts"
+  },
+  {
+    "id": 23,
+    "name": "Alkass 2 HD",
+    "category": "Sports",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1295823.ts"
+  },
+  {
+    "id": 24,
+    "name": "Alkass 3 HD",
+    "category": "Sports",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1291774.ts"
+  },
+  {
+    "id": 25,
+    "name": "Alkass 4 HD",
+    "category": "Sports",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1243945.ts"
+  },
+  {
+    "id": 26,
+    "name": "Alkass 5 HD",
+    "category": "Sports",
+    "logo": "https://upload.wikimedia.org/wikipedia/commons/9/93/شعار_قنوات_الكاس.jpg",
+    "stream": "http://wuvpqydg.g32sru.xyz:80/play/32vi318133/d7TMFGHGRDw/1259680.ts"
+  },
+  {
+    "id": 27,
+    "name": "AD NAT GEO",
+    "category": "Documentary",
+    "logo": "https://docdog.top/logo/countries/arab/natgeo.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/6891"
+  },
+  {
+    "id": 28,
+    "name": "test",
+    "category": "test",
+    "logo": "",
+    "stream": "https://cdn154.thechessroom.site/watch/913"
+  },
+  {
+    "id": 29,
+    "name": "bein sport 2026",
+    "category": "test",
+    "logo": "./css/img/bein/be_in_mena_sports_01_hd.png",
+    "stream": "http://diasporaprimetv.ottct.pro:80/habib-haxha321/ET1ARNYXSC/1784937"
+  },
+  {
+    "id": 30,
+    "name": "Tunisia",
+    "category": "Tunisia",
+    "logo": "",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/6362"
+  },
+  {
+    "id": 31,
+    "name": "beIN SPORTS MAX 3",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/bein-sports-3-max-mea.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/837"
+  },
+  {
+    "id": 32,
+    "name": "beIN SPORTS MAX 4",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/bein-sports-4-max-mea.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/838"
+  },
+  {
+    "id": 33,
+    "name": "beIN SPORTS MAX 6",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/bein-sports-6-max-mea.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/840"
+  },
+  {
+    "id": 34,
+    "name": "beIN SPORTS 9",
+    "category": "Sports",
+    "logo": "https://docdog.top/logo/countries/bein/beinsports9.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/132371"
+  },
+  {
+    "id": 35,
+    "name": "Al Jazeera SD",
+    "category": "News",
+    "logo": "https://docdog.top/logo/countries/ar/ALJAZEERA_SD.png",
+    "stream": "http://31.43.191.125:8080/vip571772387775/1e4834137d40/130861"
+  }
 ]
