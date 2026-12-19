@@ -33,7 +33,6 @@ var PlayerUI = (function () {
     var lastAudioKey = '';
     var lastLanguageKey = '';
     var lastChoiceKey = '';
-    var lastProviderKey = '';
     var lastSpeedKey = '';
     var scrubbing = false;
 
@@ -186,21 +185,16 @@ var PlayerUI = (function () {
         cc.disabled = s.subtitleStatus === 'loading' || (!s.subtitleName && s.subtitleStatus !== 'on');
       }
       text(el('subtitleSummary'),
-        s.subtitleStatus === 'on' ? (s.subtitleLanguage || 'ar').toUpperCase() :
+        s.subtitleStatus === 'on' ? (s.subtitleLanguageName || s.subtitleLanguage || '').toUpperCase() :
         (s.subtitleStatus === 'loading' ? 'Loading…' : s.subtitleStatus));
 
       var langList = el('subtitleLanguageList');
-      var allowed = { ar: true, fr: true, en: true, pl: true };
       var languages = (s.subtitleLanguages || []).filter(function (lang) {
-        return lang && allowed[lang.code];
+        // Only languages that actually have valid results are sent by the API.
+        return lang && lang.code && (Number(lang.count) || 0) > 0;
       });
-      if (!languages.length && window.Subtitles && Subtitles.languages) {
-        languages = Subtitles.languages.map(function (lang) {
-          return { code: lang.code, label: lang.label, count: 0 };
-        });
-      }
       var langKey = languages.map(function (l) {
-        return l.code + ':' + l.label + ':' + (l.count || 0);
+        return l.code + ':' + (l.nativeName || l.name || l.label || l.code) + ':' + (l.count || 0);
       }).join('|') + ':' + s.subtitleLanguage;
       if (langList && langKey !== lastLanguageKey) {
         lastLanguageKey = langKey;
@@ -210,7 +204,7 @@ var PlayerUI = (function () {
           btn.type = 'button';
           btn.className = 'pv-option' + (lang.code === s.subtitleLanguage ? ' active' : '');
           btn.setAttribute('data-code', lang.code);
-          btn.textContent = lang.label + ' (' + (Number(lang.count) || 0) + ')';
+          btn.textContent = (lang.nativeName || lang.name || lang.label || lang.code) + ' (' + (Number(lang.count) || 0) + ')';
           langList.appendChild(btn);
         });
       }
@@ -218,7 +212,7 @@ var PlayerUI = (function () {
       var choiceList = el('subtitleChoiceList');
       var choices = s.subtitleChoices || [];
       var choiceKey = s.subtitleLanguage + '|' + s.subtitleSelectedId + '|' + choices.map(function (item) {
-        return item.id + ':' + item.name + ':' + (item.providerLabel || item.provider || '');
+        return item.id + ':' + (item.release || item.name || '');
       }).join('|');
       if (choiceList && choiceKey !== lastChoiceKey) {
         lastChoiceKey = choiceKey;
@@ -233,29 +227,15 @@ var PlayerUI = (function () {
             btn.type = 'button';
             btn.className = 'pv-option' + (item.id === s.subtitleSelectedId ? ' active' : '');
             btn.setAttribute('data-choice-id', String(item.id));
-            var provider = item.providerLabel || item.provider || 'Provider';
-            btn.textContent = provider + ' · ' + (item.release || item.name || 'Subtitle');
-            btn.title = [provider, item.release, item.name].filter(Boolean).join('\n');
+            // Never expose provider names as user-facing controls.
+            btn.textContent = item.release || item.name || 'Subtitle';
+            btn.title = [item.release, item.name].filter(Boolean).join('\n');
             choiceList.appendChild(btn);
           });
         }
       }
 
-      var providerList = el('subtitleProviderList');
-      var providers = (window.Subtitles && Subtitles.providers) || [];
-      var providerKey = providers.map(function (p) { return p.id; }).join('|') + ':' + s.subtitleProvider;
-      if (providerList && providerKey !== lastProviderKey) {
-        lastProviderKey = providerKey;
-        providerList.innerHTML = '';
-        providers.forEach(function (provider) {
-          var btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'pv-option' + (provider.id === s.subtitleProvider ? ' active' : '');
-          btn.setAttribute('data-id', provider.id);
-          btn.textContent = provider.label;
-          providerList.appendChild(btn);
-        });
-      }
+      // Provider fallback is automatic on the server; no provider UI is shown.
 
       markOptions(el('subtitleSizeOptions'), 'size', s.subtitleSize);
       markOptions(el('subtitleBgOptions'), 'bg', s.subtitleBackground);
@@ -404,9 +384,6 @@ var PlayerUI = (function () {
       });
       delegate(el('subtitleChoiceList'), '.pv-option[data-choice-id]', function (node) {
         controller.chooseSubtitle(node.getAttribute('data-choice-id'));
-      });
-      delegate(el('subtitleProviderList'), '.pv-option[data-id]', function (node) {
-        controller.setSubtitleProvider(node.getAttribute('data-id'));
       });
       delegate(el('subtitleSizeOptions'), '.pv-option[data-size]', function (node) {
         controller.setSubtitleSize(node.getAttribute('data-size'));

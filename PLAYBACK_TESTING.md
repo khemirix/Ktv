@@ -72,11 +72,15 @@ The deployed player uses a custom HTML5 UI (`css/player.css`, `js/player-ui.js`)
 - Mouse/touch: click the timeline to seek; hover for a time preview; drag the volume slider; large buttons for play/pause, ±10 s, mute, fullscreen, subtitles, and settings.
 - Keyboard/TV: `Space` play/pause, `←`/`→` seek 10 s, `↑`/`↓` volume, `M` mute, `F` fullscreen, `Escape` closes menus first, then the player. Text inputs are ignored. Settings rows/options are focusable, support Enter/OK, and arrow keys move focus inside the open panel.
 - Controls fade out after ~3 s while playing, return on pointer/keyboard/touch activity, and stay visible when paused or while a settings panel is open.
-- The gear menu has Quality, Subtitles, subtitle language/provider/size/background, and Playback speed. **Audio & Languages** appears only when the playback adapter reports more than one real selectable track (hls.js `AUDIO_TRACKS_UPDATED` / `AUDIO_TRACK_SWITCHED` / `hls.audioTracks`, or native `video.audioTracks`). Direct MP4 with no metadata never shows the row and never invents languages.
+- The gear menu has Quality, Subtitles, subtitle language/size/background, and Playback speed. **Audio & Languages** appears only when the playback adapter reports more than one real selectable track (hls.js `AUDIO_TRACKS_UPDATED` / `AUDIO_TRACK_SWITCHED` / `hls.audioTracks`, or native `video.audioTracks`). Direct MP4 with no metadata never shows the row and never invents languages.
 
-## Subtitle providers
+## Subtitles
 
-The player asks the Showbox API `/api/subtitles/search` with `provider=auto|mysubs|subtitles-website`. `auto` keeps the original MySubs-first behavior. The local API patch in `../Showbox-api/api/src/SubtitlesAPI.js` and `server.js` adds provider routing and returns `languages` from real provider metadata. The browser only lists languages returned by the API and falls back to `subtitle.lang` when an older deployment omits `languages`. Deploy that API change before expecting forced provider switching on the live site; the current deployed endpoint still ignores `provider`.
+The player asks the Showbox API `/api/subtitles/search?...&provider=auto`. The
+server searches MySubs and subtitles.website, merges and dedupes results, and
+falls back automatically when one provider fails. The browser shows no provider
+selection and lists only languages returned from real, valid result metadata.
+It waits for a manual language and subtitle choice.
 
 ## Automated tests
 

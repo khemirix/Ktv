@@ -1,5 +1,5 @@
-// Verifies the two-step subtitle flow: four fixed languages with counts,
-// best-three choices, manual selection, and no automatic subtitle download.
+// Verifies multilingual subtitle discovery, dynamic language buttons,
+// manual selection, and no automatic subtitle download.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -102,13 +102,19 @@ function subtitleResult(id, provider, lang, release) {
 
 const RESULTS = [
   subtitleResult('ar-3', 'mysubs', 'ar', 'Film.AR.three'),
-  subtitleResult('fr-1', 'subdl', 'fr', 'Film.FR.one'),
-  subtitleResult('fr-2', 'wyzie', 'fr', 'Film.FR.two'),
-  subtitleResult('fr-3', 'opensubtitles', 'fr', 'Film.FR.three'),
-  subtitleResult('fr-4', 'subdl', 'fr', 'Film.FR.four'),
+  subtitleResult('fr-1', 'mysubs', 'fr', 'Film.FR.one'),
+  subtitleResult('fr-2', 'subtitles-website', 'fr', 'Film.FR.two'),
+  subtitleResult('fr-3', 'mysubs', 'fr', 'Film.FR.three'),
+  subtitleResult('fr-4', 'subtitles-website', 'fr', 'Film.FR.four'),
   subtitleResult('en-1', 'subtitles-website', 'en', 'Film.EN.one'),
-  subtitleResult('pl-1', 'opensubtitles', 'pl', 'Film.PL.one'),
-  subtitleResult('de-1', 'subdl', 'de', 'Film.DE.one')
+  subtitleResult('pl-1', 'mysubs', 'pl', 'Film.PL.one'),
+  subtitleResult('de-1', 'subtitles-website', 'de', 'Film.DE.one'),
+  subtitleResult('es-1', 'subtitles-website', 'es', 'Film.ES.one'),
+  subtitleResult('it-1', 'mysubs', 'it', 'Film.IT.one'),
+  subtitleResult('pt-1', 'mysubs', 'pt-br', 'Film.PT.one'),
+  subtitleResult('tr-1', 'subtitles-website', 'tr', 'Film.TR.one'),
+  subtitleResult('ja-1', 'subtitles-website', 'ja', 'Film.JA.one'),
+  subtitleResult('xx-1', 'subtitles-website', 'zu', 'Film.ZU.one')
 ];
 
 function jsonFetch(results) {
@@ -126,17 +132,22 @@ function jsonFetch(results) {
   return fn;
 }
 
-test('provider list contains the two existing and three new providers', () => {
+test('provider selection is not exposed; no hardcoded language list', async () => {
   const ctx = createContext(jsonFetch(RESULTS));
-  assert.deepEqual(Array.from(ctx.sandbox.Subtitles.providers, (provider) => provider.id), [
-    'auto', 'mysubs', 'subtitles-website', 'subdl', 'wyzie', 'opensubtitles'
-  ]);
-  assert.deepEqual(Array.from(ctx.sandbox.Subtitles.languages, (lang) => lang.code), [
-    'ar', 'fr', 'en', 'pl'
-  ]);
+  assert.equal(ctx.sandbox.Subtitles.providers, undefined);
+  assert.equal(ctx.sandbox.Subtitles.keys.provider, undefined);
+  assert.deepEqual(Array.from(ctx.sandbox.Subtitles.languages, (lang) => lang.code), []);
+  const video = makeEl('video');
+  video.textTracks = [];
+  const manager = ctx.sandbox.Subtitles.attach(video, {
+    imdbId: 'tt1234567', type: 'movie'
+  }, () => {}, {});
+  assert.equal(manager.setProvider, undefined);
+  assert.equal(manager.getState().provider, undefined);
+  manager.destroy();
 });
 
-test('search sends title/provider metadata and keeps only the four languages', async () => {
+test('search sends title metadata and derives languages from real results', async () => {
   const fetchImpl = jsonFetch(RESULTS);
   const ctx = createContext(fetchImpl);
   const data = await ctx.sandbox.Subtitles.search({
@@ -150,26 +161,34 @@ test('search sends title/provider metadata and keeps only the four languages', a
   assert.equal(url.searchParams.get('season'), '2');
   assert.equal(url.searchParams.get('episode'), '5');
   assert.equal(url.searchParams.get('provider'), 'auto');
-  assert.deepEqual(Array.from(data.languages, (lang) => lang.code), ['ar', 'fr', 'en', 'pl']);
+  const codes = Array.from(data.languages, (lang) => lang.code);
+  assert.ok(codes.includes('ar'));
+  assert.ok(codes.includes('fr'));
+  assert.ok(codes.includes('es'));
+  assert.ok(codes.includes('de'));
+  assert.ok(codes.includes('ja'));
+  assert.ok(codes.includes('zu'), 'unknown-but-valid codes are accepted');
   assert.equal(data.languages.find((lang) => lang.code === 'fr').count, 4);
-  assert.ok(!data.results.some((result) => result.lang === 'de'));
+  assert.equal(data.results.length, RESULTS.length);
 });
 
-test('attach shows languages first, best three second, and never auto-downloads', async () => {
+test('attach shows dynamic languages, all choices, and never auto-downloads', async () => {
   const ctx = createContext(jsonFetch(RESULTS));
   const video = makeEl('video');
   video.textTracks = [];
   const reports = [];
   const manager = ctx.sandbox.Subtitles.attach(video, {
     imdbId: 'tt1234567', type: 'movie', title: 'Film'
-  }, (status, name, info) => reports.push({ status, name, info }), { provider: 'auto', language: 'ar' });
+  }, (status, name, info) => reports.push({ status, name, info }), { language: 'ar' });
   await flush();
 
   assert.equal(reports[reports.length - 1].status, 'none');
   assert.equal(video.children.length, 0, 'no track is attached before the user chooses');
   const languages = reports[reports.length - 1].info.languages;
-  assert.deepEqual(Array.from(languages, (lang) => lang.code), ['ar', 'fr', 'en', 'pl']);
+  assert.ok(languages.some((lang) => lang.code === 'fr'));
+  assert.ok(languages.some((lang) => lang.code === 'zu'));
   assert.equal(languages.find((lang) => lang.code === 'fr').count, 4);
+  assert.ok(languages.every((lang) => lang.count > 0), 'no zero-count languages');
   assert.equal(reports[reports.length - 1].info.choices.length, 1);
 
   assert.equal(manager.setLanguage('fr'), true);
@@ -177,12 +196,12 @@ test('attach shows languages first, best three second, and never auto-downloads'
   assert.equal(afterLanguage.status, 'none');
   assert.equal(video.children.length, 0);
   assert.deepEqual(Array.from(afterLanguage.info.choices, (item) => item.id), [
-    'subdl:fr-1', 'wyzie:fr-2', 'opensubtitles:fr-3'
+    'mysubs:fr-1', 'subtitles-website:fr-2', 'mysubs:fr-3', 'subtitles-website:fr-4'
   ]);
   assert.ok(afterLanguage.info.choices.every((item) => item.providerLabel));
   assert.ok(afterLanguage.info.choices.every((item) => item.release));
 
-  assert.equal(manager.selectSubtitle('wyzie:fr-2'), true);
+  assert.equal(manager.selectSubtitle('subtitles-website:fr-2'), true);
   const afterChoice = reports[reports.length - 1];
   assert.equal(afterChoice.status, 'on');
   assert.equal(afterChoice.name, 'Film.FR.two');
@@ -190,7 +209,7 @@ test('attach shows languages first, best three second, and never auto-downloads'
   assert.equal(video.children[0].tagName, 'track');
   assert.equal(video.children[0].srclang, 'fr');
   assert.equal(video.children[0].src, 'https://api.example/api/subtitles/file?id=fr-2');
-  assert.equal(manager.getState().selectedId, 'wyzie:fr-2');
+  assert.equal(manager.getState().selectedId, 'subtitles-website:fr-2');
 
   assert.equal(manager.setLanguage('pl'), true);
   assert.equal(video.children.length, 0, 'changing language detaches the old track');
@@ -199,7 +218,7 @@ test('attach shows languages first, best three second, and never auto-downloads'
   manager.destroy();
 });
 
-test('a failed search still exposes exactly four languages with zero counts', async () => {
+test('a failed search exposes no languages and no tracks', async () => {
   const ctx = createContext(async () => { throw new Error('network down'); });
   const video = makeEl('video');
   video.textTracks = [];
@@ -209,17 +228,78 @@ test('a failed search still exposes exactly four languages with zero counts', as
   }, (status, name, info) => { last = { status, info }; }, {});
   await flush();
 
-  assert.deepEqual(Array.from(last.info.languages, (lang) => lang.code), ['ar', 'fr', 'en', 'pl']);
-  assert.ok(last.info.languages.every((lang) => lang.count === 0));
+  assert.deepEqual(Array.from(last.info.languages, (lang) => lang.code), []);
   assert.equal(last.status, 'none');
   assert.equal(video.children.length, 0);
   manager.destroy();
 });
 
-test('explicit provider selection sends only that provider', async () => {
-  const fetchImpl = jsonFetch([subtitleResult('pl-9', 'subdl', 'pl', 'Explicit.PL')]);
+test('search always requests automatic provider fallback and never names removed providers', async () => {
+  for (const removed of ['subdl', 'wyzie', 'opensubtitles']) {
+    const fetchImpl = jsonFetch([subtitleResult('pl-9', 'mysubs', 'pl', 'Explicit.PL')]);
+    const ctx = createContext(fetchImpl);
+    await ctx.sandbox.Subtitles.search({ imdbId: 'tt7654321', type: 'movie' }, removed);
+    const url = new URL(fetchImpl.calls[0]);
+    assert.equal(url.searchParams.get('provider'), 'auto');
+    assert.ok(!/subdl|wyzie|opensubtitles/i.test(fetchImpl.calls[0]));
+  }
+});
+
+test('clicking the active language toggles subtitles off and back on', async () => {
+  const ctx = createContext(jsonFetch(RESULTS));
+  const video = makeEl('video');
+  video.textTracks = [];
+  let last = null;
+  const manager = ctx.sandbox.Subtitles.attach(video, {
+    imdbId: 'tt1234567', type: 'movie'
+  }, (status, name, info) => { last = { status, name, info }; }, {});
+  await flush();
+  manager.setLanguage('fr');
+  manager.selectSubtitle('mysubs:fr-1');
+  assert.equal(last.status, 'on');
+  manager.setLanguage('fr');
+  assert.equal(last.status, 'off');
+  manager.setLanguage('fr');
+  assert.equal(last.status, 'on');
+  manager.destroy();
+});
+
+test('selecting the active subtitle again toggles it off', async () => {
+  const ctx = createContext(jsonFetch(RESULTS));
+  const video = makeEl('video');
+  video.textTracks = [];
+  let last = null;
+  const manager = ctx.sandbox.Subtitles.attach(video, {
+    imdbId: 'tt1234567', type: 'movie'
+  }, (status, name, info) => { last = { status, name, info }; }, {});
+  await flush();
+  manager.selectSubtitle('mysubs:fr-1');
+  assert.equal(last.status, 'on');
+  manager.selectSubtitle('mysubs:fr-1');
+  assert.equal(last.status, 'off');
+  manager.destroy();
+});
+
+test('server language counts do not double-count actual results', async () => {
+  const results = [
+    subtitleResult('fr-1', 'mysubs', 'fr', 'Film.FR.one'),
+    subtitleResult('fr-2', 'subtitles-website', 'fr', 'Film.FR.two'),
+    subtitleResult('ar-1', 'mysubs', 'ar', 'Film.AR.one')
+  ];
+  const fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({
+      subtitle: results[0],
+      results,
+      languages: [
+        { code: 'fr', name: 'French', count: 2 },
+        { code: 'ar', name: 'Arabic', count: 1 }
+      ],
+      errors: []
+    })
+  });
   const ctx = createContext(fetchImpl);
-  await ctx.sandbox.Subtitles.search({ imdbId: 'tt7654321', type: 'movie' }, 'subdl');
-  const url = new URL(fetchImpl.calls[0]);
-  assert.equal(url.searchParams.get('provider'), 'subdl');
+  const data = await ctx.sandbox.Subtitles.search({ imdbId: 'tt1234567', type: 'movie' });
+  const byCode = Object.fromEntries(Array.from(data.languages, (lang) => [lang.code, lang.count]));
+  assert.deepEqual(byCode, { fr: 2, ar: 1 });
 });

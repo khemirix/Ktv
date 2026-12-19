@@ -181,11 +181,10 @@ function createContext() {
 
   sandbox.TMDB = { getImdbId: () => Promise.resolve(null) };
   sandbox.Subtitles = {
-    providers: [{ id: 'auto', label: 'Auto' }],
     applyStyle: () => ({ size: 'medium', background: 'dark' }),
     attach() {
       return {
-        setEnabled() {}, setProvider() {}, setLanguage() { return true; },
+        setEnabled() {}, setLanguage() { return true; },
         selectSubtitle() { return true; },
         setSize() {}, setBackground() {}, resync() {}, forceReload() {},
         getState() { return { status: 'on', languages: [], enabled: true }; },

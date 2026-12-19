@@ -90,7 +90,6 @@ var PlayerController = (function () {
       subtitleLanguages: [],
       subtitleChoices: [],
       subtitleSelectedId: '',
-      subtitleProvider: 'auto',
       subtitleSize: 'medium',
       subtitleBackground: 'dark'
     };
@@ -131,7 +130,6 @@ var PlayerController = (function () {
         subtitleLanguages: state.subtitleLanguages.slice(),
         subtitleChoices: state.subtitleChoices.slice(),
         subtitleSelectedId: state.subtitleSelectedId,
-        subtitleProvider: state.subtitleProvider,
         subtitleSize: state.subtitleSize,
         subtitleBackground: state.subtitleBackground,
         speeds: SPEEDS.slice(),
@@ -279,7 +277,9 @@ var PlayerController = (function () {
         type: opts.type || 'movie',
         title: opts.title || '',
         season: opts.season,
-        episode: opts.episode
+        episode: opts.episode,
+        fid: opts.fid,
+        shareKey: opts.shareKey
       };
       var ready = Promise.resolve(meta);
       if (!meta.imdbId && opts.tmdbId && window.TMDB && TMDB.getImdbId) {
@@ -300,7 +300,6 @@ var PlayerController = (function () {
         var style = Subtitles.applyStyle();
         state.subtitleSize = style.size;
         state.subtitleBackground = style.background;
-        state.subtitleProvider = validStoredProvider();
         subs = Subtitles.attach(video, meta, function (status, name, info) {
           if (myToken !== token) return;
           state.subtitleStatus = status;
@@ -310,23 +309,15 @@ var PlayerController = (function () {
             state.subtitleLanguages = info.languages || [];
             state.subtitleChoices = info.choices || [];
             state.subtitleSelectedId = info.selectedId || '';
-            state.subtitleProvider = info.provider || state.subtitleProvider;
             state.subtitleLanguage = info.language || state.subtitleLanguage;
           }
           emit('subtitlechange', snapshot());
           emitState();
         }, {
           enabled: true,
-          provider: state.subtitleProvider,
           language: state.subtitleLanguage
         });
       });
-    }
-
-    function validStoredProvider() {
-      var saved = storageGet('ktv_sub_provider');
-      var known = (window.Subtitles && Subtitles.providers) || [];
-      return known.some(function (p) { return p.id === saved; }) ? saved : 'auto';
     }
 
     function open(links, title, opts) {
@@ -351,13 +342,11 @@ var PlayerController = (function () {
       state.currentAudioTrack = -1;
       state.subtitleStatus = 'loading';
       state.subtitleName = '';
-      state.subtitleLanguages = ((window.Subtitles && Subtitles.languages) || []).map(function (lang) {
-        return { code: lang.code, label: lang.label, count: 0 };
-      });
+      // Languages are discovered from real API results; never show placeholders.
+      state.subtitleLanguages = [];
       state.subtitleChoices = [];
       state.subtitleSelectedId = '';
-      state.subtitleProvider = validStoredProvider();
-      state.subtitleLanguage = storageGet('ktv_sub_lang') || 'ar';
+      state.subtitleLanguage = storageGet('ktv_sub_lang') || '';
       state.remembered = !!storageGet(QUALITY_PREF_KEY);
       emitState();
 
@@ -509,11 +498,6 @@ var PlayerController = (function () {
     }
 
     function setSubtitleEnabled(on) { if (subs) subs.setEnabled(on); }
-    function setSubtitleProvider(id) {
-      if (subs) subs.setProvider(id);
-      state.subtitleProvider = id;
-      emitState();
-    }
     function setSubtitleLanguage(code) {
       if (!subs) return false;
       var ok = subs.setLanguage(code);
@@ -631,7 +615,6 @@ var PlayerController = (function () {
       selectQuality: selectQuality,
       rememberQuality: rememberQuality,
       setSubtitleEnabled: setSubtitleEnabled,
-      setSubtitleProvider: setSubtitleProvider,
       setSubtitleLanguage: setSubtitleLanguage,
       chooseSubtitle: chooseSubtitle,
       setSubtitleSize: setSubtitleSize,

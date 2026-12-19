@@ -1,7 +1,7 @@
 'use strict';
 
 // Feature checks for the custom player shell: real audio-track gating,
-// subtitle provider controls, keyboard shortcuts, auto-hide, and errors.
+// subtitle controls, keyboard shortcuts, auto-hide, and errors.
 // Run with: node tests/player-features.test.js
 
 const assert = require('assert');
@@ -212,19 +212,12 @@ function createContext(initialTracks) {
 
   sandbox.TMDB = { getImdbId: () => Promise.resolve('tt1234567') };
   sandbox.Subtitles = {
-    providers: [
-      { id: 'auto', label: 'Auto' },
-      { id: 'mysubs', label: 'MySubs' },
-      { id: 'subtitles-website', label: 'subtitles.website' },
-      { id: 'subdl', label: 'SubDL' },
-      { id: 'wyzie', label: 'Wyzie Subs' },
-      { id: 'opensubtitles', label: 'OpenSubtitles.com' }
-    ],
     applyStyle() { subtitleCalls.push(['applyStyle']); return { size: 'medium', background: 'dark' }; },
-    attach() {
+    attach(video, meta, onStatus, attachOptions) {
+      state.subtitleCallback = onStatus;
+      state.subtitleAttachOptions = attachOptions;
       const manager = {
         setEnabled(on) { subtitleCalls.push(['setEnabled', on]); },
-        setProvider(id) { subtitleCalls.push(['setProvider', id]); },
         setLanguage(code) {
           subtitleCalls.push(['setLanguage', code]);
           return true;
@@ -333,22 +326,46 @@ async function main() {
   assert.strictEqual(player.getState().currentAudioTrack, 1);
   console.log('PASS audio selection survives a quality switch');
 
-  // 2. Subtitle controls forward every setting.
+  // 2. Subtitle UI is provider-agnostic: dynamic languages/choices, no provider names.
+  assert.strictEqual(typeof player.setSubtitleProvider, 'undefined');
+  assert.strictEqual('provider' in ctx.state.subtitleAttachOptions, false);
+  ctx.state.subtitleCallback('on', 'Film.FR.two', {
+    languages: [
+      { code: 'fr', name: 'French', nativeName: 'Français', count: 2 },
+      { code: 'ar', name: 'Arabic', nativeName: 'العربية', count: 1 }
+    ],
+    choices: [
+      { id: 'subtitles-website:fr-2', name: 'Film.FR.two', release: 'Film.FR.two', provider: 'subtitles-website', providerLabel: 'subtitles-website' },
+      { id: 'mysubs:fr-1', name: 'Film.FR.one', release: 'Film.FR.one', provider: 'mysubs', providerLabel: 'mysubs' }
+    ],
+    selectedId: 'subtitles-website:fr-2',
+    language: 'fr'
+  });
+  const choiceButtons = docStub.getElementById('subtitleChoiceList').children;
+  assert.strictEqual(choiceButtons.length, 2);
+  assert.ok(choiceButtons.every((btn) => !/mysubs|subtitles-website/i.test(btn.textContent)));
+  assert.ok(choiceButtons.every((btn) => !/mysubs|subtitles-website/i.test(btn.title || '')));
+  assert.strictEqual(choiceButtons[0].textContent, 'Film.FR.two');
+  const langButtons = docStub.getElementById('subtitleLanguageList').children;
+  assert.strictEqual(langButtons.length, 2);
+  assert.strictEqual(langButtons[0].textContent, 'Français (2)');
+  assert.strictEqual(langButtons[1].textContent, 'العربية (1)');
+  console.log('PASS subtitle menu shows dynamic languages/choices without provider names');
+
+  // 3. Subtitle controls forward every setting.
   player.setSubtitleEnabled(false);
-  player.setSubtitleProvider('mysubs');
   player.setSubtitleLanguage('ar');
   player.setSubtitleSize('large');
   player.setSubtitleBackground('solid');
   const names = ctx.subtitleCalls.map((call) => call[0]);
   assert.ok(names.indexOf('setEnabled') !== -1);
-  assert.ok(names.indexOf('setProvider') !== -1);
   assert.ok(names.indexOf('setLanguage') !== -1);
   assert.ok(names.indexOf('setSize') !== -1);
   assert.ok(names.indexOf('setBackground') !== -1);
   assert.ok(names.indexOf('resync') !== -1);
-  console.log('PASS subtitle enable, provider, language, size, background, and resync work');
+  console.log('PASS subtitle enable, language, size, background, and resync work');
 
-  // 3. Keyboard shortcuts and menu navigation.
+  // 4. Keyboard shortcuts and menu navigation.
   const video = videoStub;
   video.currentTime = 50;
   let event = dispatchKey(ctx, 'ArrowLeft');
