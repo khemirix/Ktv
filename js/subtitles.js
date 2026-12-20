@@ -154,14 +154,17 @@ var Subtitles = (function () {
   }
 
   function sourceOf(result) {
-    return String((result && (result.source || result.provider)) || '').toLowerCase();
+    var source = String((result && (result.source || result.provider)) || '').toLowerCase().trim();
+    // Accept legacy/alias labels defensively; normal API results use "febbox".
+    if (source === 'sw') return 'subtitles-website';
+    return source;
   }
 
   function sourceRank(result) {
     var source = sourceOf(result);
-    if (source === EMBEDDED_SOURCE) return 0;
+    if (source === EMBEDDED_SOURCE || source === 'febbox') return 0;
     if (source === 'mysubs') return 1;
-    if (source === 'subtitles-website' || source === 'sw') return 2;
+    if (source === 'subtitles-website') return 2;
     return 3;
   }
 
