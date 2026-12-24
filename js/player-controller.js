@@ -435,7 +435,8 @@ var PlayerController = (function () {
         season: opts.season,
         episode: opts.episode,
         fid: opts.fid,
-        shareKey: opts.shareKey
+        shareKey: opts.shareKey,
+        fileName: opts.fileName || ''
       };
       var ready = Promise.resolve(meta);
       if (!meta.imdbId && opts.tmdbId && window.TMDB && TMDB.getImdbId) {
