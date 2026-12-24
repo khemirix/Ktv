@@ -432,7 +432,12 @@ var Resolver = (function () {
       }
     }
 
-    if (best && best.links && best.links.length) return best.links;
+    if (best && best.links && best.links.length) {
+      // Preserve the exact FebBox video context for the subtitle lookup.
+      best.links.fid = String(best.file.fid);
+      best.links.shareKey = String(shareKey);
+      return best.links;
+    }
 
     // Final fallback: try the historical largest-file behavior if candidate probing failed.
     var bySize = (files || []).filter(function (f) { return f && f.fid !== undefined && f.fid !== null; }).slice()
@@ -444,7 +449,11 @@ var Resolver = (function () {
     for (var j = 0; j < Math.min(bySize.length, 2); j++) {
       try {
         var fallbackLinks = dedupeLinks(await getLinks(shareKey, bySize[j].fid)).filter(function (l) { return l && l.url; });
-        if (fallbackLinks.length) return fallbackLinks;
+        if (fallbackLinks.length) {
+          fallbackLinks.fid = String(bySize[j].fid);
+          fallbackLinks.shareKey = String(shareKey);
+          return fallbackLinks;
+        }
       } catch (e2) {
         lastErr = e2;
       }
