@@ -194,6 +194,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
     // Pass the selected FebBox file/share identifiers to subtitle discovery.
     if (links && links.fid != null) playbackOpts.fid = String(links.fid);
     if (links && links.shareKey) playbackOpts.shareKey = String(links.shareKey);
+    if (links && links.fileName) playbackOpts.fileName = String(links.fileName);
     return player.open(links, title, playbackOpts);
   }
 
