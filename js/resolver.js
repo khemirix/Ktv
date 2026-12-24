@@ -1,25 +1,61 @@
 var Resolver = (function () {
   var API_BASE = 'https://showbox-api-1.onrender.com';
+  var FALLBACK_BASE = 'https://febbox-resolver-api.vercel.app';
   var TIMEOUT_MS = 20000;
 
   function api() { return API_BASE.replace(/\/$/, ''); }
+  function fallbackApi() { return FALLBACK_BASE.replace(/\/$/, ''); }
 
-  // ── Fetch with timeout and useful errors ─────────────────────────
-  async function fetchJSON(path) {
+  // ── Render health tracking (auto-recovery to primary) ────────────
+  var renderFailures = 0;
+  var renderCooldownUntil = 0;
+  var MAX_CONSECUTIVE_FAILURES = 3;
+  var COOLDOWN_MS = 60000;
+
+  function isRenderHealthy() { return Date.now() >= renderCooldownUntil; }
+
+  function recordRenderFailure() {
+    renderFailures += 1;
+    if (renderFailures >= MAX_CONSECUTIVE_FAILURES) {
+      renderCooldownUntil = Date.now() + COOLDOWN_MS;
+    }
+  }
+
+  function recordRenderSuccess() {
+    renderFailures = 0;
+    renderCooldownUntil = 0;
+  }
+
+  // Fallback is allowed only for transport failures the brief calls out:
+  // suspended / sleeping / unavailable (network), timeout, HTTP 429, HTTP 5xx.
+  // Normal client errors (400 / 401 / 403 / 404) must NOT switch to Vercel.
+  function isRetryable(status) {
+    if (status === undefined || status === null) return true; // network or timeout
+    if (status === 429) return true;
+    if (status >= 500 && status < 600) return true;
+    return false;
+  }
+
+  // ── Fetch from a single base with timeout and useful errors ──────
+  async function fetchJSONFrom(base, path) {
     var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var timer = controller
       ? setTimeout(function () { controller.abort(); }, TIMEOUT_MS)
       : null;
     var res;
     try {
-      res = await fetch(api() + path, {
+      res = await fetch(base + path, {
         signal: controller ? controller.signal : undefined
       });
     } catch (err) {
       if (err && err.name === 'AbortError') {
-        throw new Error('Request timed out — the API may be waking up, please try again');
+        var timeoutErr = new Error('Request timed out — the API may be waking up, please try again');
+        timeoutErr.code = 'TIMEOUT';
+        throw timeoutErr;
       }
-      throw new Error('Network error: ' + ((err && err.message) || err));
+      var netErr = new Error('Network error: ' + ((err && err.message) || err));
+      netErr.code = 'NETWORK';
+      throw netErr;
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -30,10 +66,39 @@ var Resolver = (function () {
 
     if (!res.ok) {
       var msg = (data && (data.error || data.message)) || ('HTTP ' + res.status);
-      throw new Error(msg);
+      var httpErr = new Error(msg);
+      httpErr.status = res.status;
+      throw httpErr;
     }
-    if (data && data.error) throw new Error(data.error);
+    if (data && data.error) {
+      // A 2xx body carrying an error is an API-level refusal, not a
+      // transport failure, so it does not trigger failover.
+      var apiErr = new Error(data.error);
+      apiErr.status = res.status;
+      apiErr.apiError = true;
+      throw apiErr;
+    }
     return data;
+  }
+
+  // ── Fetch with automatic failover: Render (primary) → Vercel ─────
+  async function fetchJSON(path) {
+    if (isRenderHealthy()) {
+      try {
+        var primaryData = await fetchJSONFrom(api(), path);
+        recordRenderSuccess();
+        return primaryData;
+      } catch (err) {
+        if (err && err.apiError) throw err;
+        if (isRetryable(err && err.status)) {
+          recordRenderFailure();
+          // fall through to the Vercel fallback
+        } else {
+          throw err; // client error — do not fail over
+        }
+      }
+    }
+    return await fetchJSONFrom(fallbackApi(), path);
   }
 
   function normalize(str) {
@@ -470,6 +535,14 @@ var Resolver = (function () {
     resolveMovie: resolveMovie,
     resolveEpisode: resolveEpisode,
     getApiBase: function () { return api(); },
-    setApiBase: function (v) { API_BASE = v; }
+    setApiBase: function (v) { API_BASE = v; },
+    getFallbackBase: function () { return fallbackApi(); },
+    health: function () {
+      return {
+        failures: renderFailures,
+        cooldownUntil: renderCooldownUntil,
+        healthy: isRenderHealthy()
+      };
+    }
   };
 })();
