@@ -224,12 +224,14 @@ var Resolver = (function () {
   // ── Season / episode name parsing ───────────────────────────────
   function seasonFromName(name) {
     var n = String(name || '').toLowerCase();
-    var m = /(?:season|s)\s*[-_. ]?\s*0*(\d{1,3})\b/.exec(n);
+    var m = /\bseason\s*[-_. ]?\s*0*(\d{1,3})\b/.exec(n);
     if (m) return parseInt(m[1], 10);
-    m = /(?:^|[\s_-])(0?\d{1,2})(?:$|[\s_-])/.exec(n);
+    m = /(?:^|[ ._-])s[ ._-]*0*(\d{1,3})(?:$|[ ._-])/.exec(n);
     return m ? parseInt(m[1], 10) : null;
   }
 
+  // Only parse explicit episode markers. Arbitrary numbers in release names
+  // (year, resolution, codec, etc.) must never be treated as episode numbers.
   function episodeInfo(name) {
     var n = String(name || '').toLowerCase();
     var m = /\bs\s*0*(\d{1,3})\s*[-_. ]?\s*e\s*0*(\d{1,4})\b/.exec(n);
@@ -238,20 +240,8 @@ var Resolver = (function () {
     m = /\b0*(\d{1,3})\s*[x×]\s*0*(\d{1,4})\b/.exec(n);
     if (m) return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10) };
 
-    var episode = null;
     m = /\b(?:episode|ep|e)\s*[-_. ]?\s*0*(\d{1,4})\b/.exec(n);
-    if (m) episode = parseInt(m[1], 10);
-
-    if (episode === null) {
-      var parts = n.split(/[^0-9]+/);
-      for (var i = 0; i < parts.length; i++) {
-        if (parts[i] && parts[i].length <= 2) {
-          var value = parseInt(parts[i], 10);
-          if (value >= 1 && value <= 99) { episode = value; break; }
-        }
-      }
-    }
-    return { season: null, episode: episode };
+    return { season: null, episode: m ? parseInt(m[1], 10) : null };
   }
 
   function qualityRank(label) {
@@ -436,6 +426,7 @@ var Resolver = (function () {
       // Preserve the exact FebBox video context for the subtitle lookup.
       best.links.fid = String(best.file.fid);
       best.links.shareKey = String(shareKey);
+      best.links.fileName = String(best.file.file_name || '');
       return best.links;
     }
 
@@ -452,6 +443,7 @@ var Resolver = (function () {
         if (fallbackLinks.length) {
           fallbackLinks.fid = String(bySize[j].fid);
           fallbackLinks.shareKey = String(shareKey);
+          fallbackLinks.fileName = String(bySize[j].file_name || '');
           return fallbackLinks;
         }
       } catch (e2) {
@@ -497,7 +489,8 @@ var Resolver = (function () {
       return seasonFromName(f.file_name) === season;
     });
 
-    var episodeFiles = seasonFolders.length
+    var hasSeasonFolder = seasonFolders.length > 0;
+    var episodeFiles = hasSeasonFolder
       ? await getFilesInFolder(shareKey, seasonFolders[0].fid)
       : rootFiles;
 
@@ -505,19 +498,16 @@ var Resolver = (function () {
     if (!videos.length) throw new Error('No episode files found for season ' + season);
     videos.sort(function (a, b) { return naturalCompare(a.file_name, b.file_name); });
 
-    // Prefer files that explicitly belong to the requested season.
-    var seasonVideos = videos.filter(function (f) {
-      var info = episodeInfo(f.file_name);
-      return info.season !== null && info.season === season;
+    // A filename with SxxEyy/1x02 is authoritative. A plain "Episode 2"
+    // is accepted only inside the requested season folder. Never infer an
+    // episode from list position or arbitrary digits in a release filename.
+    var matching = videos.filter(function (file) {
+      var info = episodeInfo(file.file_name);
+      if (info.episode !== episode) return false;
+      if (info.season !== null) return info.season === season;
+      return hasSeasonFolder;
     });
-    var pool = seasonVideos.length ? seasonVideos : videos;
 
-    var matching = pool.filter(function (f) {
-      return episodeInfo(f.file_name).episode === episode;
-    });
-
-    // If multiple source files exist for the same episode (different quality/encodes),
-    // probe a bounded set and pick the one with the most useful real quality variants.
     if (matching.length > 0) {
       return await resolveBestLinksForFiles(shareKey, matching, {
         maxCandidates: 4,
@@ -526,12 +516,10 @@ var Resolver = (function () {
       });
     }
 
-    var epFile = pool[episode - 1] || pool[0];
-    return await resolveBestLinksForFiles(shareKey, [epFile], {
-      maxCandidates: 1,
-      emptyMessage: 'No episode files found for season ' + season,
-      emptyLinksMessage: 'No streaming links were returned for this episode'
-    });
+    throw new Error(
+      'Could not safely identify season ' + season + ' episode ' + episode +
+      '. The FebBox files need an explicit SxxEyy name or a matching season folder.'
+    );
   }
 
   async function resolve(opts) {
