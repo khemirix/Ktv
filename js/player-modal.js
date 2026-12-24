@@ -28,14 +28,61 @@ const PlayerModal = (function(){
     }, 1000);
   }
 
-  function loadPlayerDetails(type, id, season = '1', episode = '1') {
+  // Build the direct vidking.net embed URL (existing behaviour, used as fallback)
+  function buildVidKingURL(type, id, season, episode) {
+    if (type === 'tv' && id) {
+      return `https://www.vidking.net/embed/tv/${encodeURIComponent(id)}/${encodeURIComponent(season)}/${encodeURIComponent(episode)}?autoPlay=true&color=e50914&nextEpisode=true&episodeSelector=true`;
+    }
+    if (type === 'movie' && id) {
+      return `https://www.vidking.net/embed/movie/${encodeURIComponent(id)}?autoPlay=true&color=e50914`;
+    }
+    return null;
+  }
+
+  async function loadPlayerDetails(type, id, season = '1', episode = '1') {
     try {
       if (!frame) return;
-      
-      if (type === 'tv' && id) {
-        frame.src = `https://www.vidking.net/embed/tv/${encodeURIComponent(id)}/${encodeURIComponent(season)}/${encodeURIComponent(episode)}?autoPlay=true&color=e50914&nextEpisode=true&episodeSelector=true`;
-      } else if (type === 'movie' && id) {
-        frame.src = `https://www.vidking.net/embed/movie/${encodeURIComponent(id)}?autoPlay=true&color=e50914`;
+
+      frame.setAttribute('allow', (frame.getAttribute('allow') || '') + ' fullscreen; autoplay');
+      frame.setAttribute('allowfullscreen', '');
+
+      let src = null;
+
+      // ── Try Resolver API with automatic failover (Render → Vercel) ──
+      if (typeof ResolverAPI !== 'undefined') {
+        try {
+          let title = '';
+          let year = '';
+
+          if (type === 'tv' && id && TMDB && TMDB.getEpisode) {
+            const ep = await TMDB.getEpisode(id, season, episode);
+            if (ep) {
+              title = ep.title || '';
+              year = ep.release_date ? String(ep.release_date).split('-')[0] : '';
+            }
+            const links = await ResolverAPI.resolve({ title: title, year: year, type: 'tv', season: season, episode: episode });
+            if (links && links.length) src = links[0].url;
+          } else if (type === 'movie' && id && TMDB && TMDB.getById) {
+            const movie = await TMDB.getById(id);
+            if (movie) {
+              title = movie.title || '';
+              year = movie.release_date ? String(movie.release_date).split('-')[0] : '';
+            }
+            const links = await ResolverAPI.resolve({ title: title, year: year, type: 'movie' });
+            if (links && links.length) src = links[0].url;
+          }
+        } catch (err) {
+          console.warn('Resolver API failed, falling back to direct embed:', err.message);
+        }
+      }
+
+      // ── Fall back to existing vidking.net embed if resolver did not produce a URL ──
+      if (!src) {
+        src = buildVidKingURL(type, id, season, episode);
+      }
+
+      if (src) {
+        frame.src = src;
       }
 
       // Request fullscreen after iframe loads
