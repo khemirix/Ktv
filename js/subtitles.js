@@ -21,9 +21,14 @@ var Subtitles = (function () {
   var BACKGROUNDS = { none: 'transparent', dark: 'rgba(0,0,0,.65)', solid: '#000' };
 
   function base() {
-    var b = (window.Resolver && Resolver.getApiBase)
-      ? Resolver.getApiBase()
-      : 'https://showbox-api-1.onrender.com';
+    // Subtitles use the Vercel resolver because FEBBOX_SESSION_COOKIE is
+    // configured there. Video resolution remains on the Render primary API.
+    var resolver = window.Resolver || null;
+    var b = resolver && typeof resolver.getFallbackBase === 'function'
+      ? resolver.getFallbackBase()
+      : (resolver && typeof resolver.getApiBase === 'function'
+        ? resolver.getApiBase()
+        : 'https://febbox-resolver-api.vercel.app');
     return String(b).replace(/\/$/, '');
   }
 
@@ -237,9 +242,13 @@ var Subtitles = (function () {
   }
 
   function search(meta) {
-    if (!meta || !meta.imdbId) return Promise.resolve(emptySearch());
+    // FebBox subtitle discovery is bound to the selected share/file and does
+    // not need IMDb. IMDb is only used by external subtitle providers.
+    if (!meta || (!meta.imdbId && !(meta.fid && meta.shareKey))) {
+      return Promise.resolve(emptySearch());
+    }
     var q = new URLSearchParams();
-    q.set('imdb', meta.imdbId);
+    if (meta.imdbId) q.set('imdb', meta.imdbId);
     q.set('type', meta.type === 'tv' ? 'series' : (meta.type || 'movie'));
     if (meta.title) q.set('title', String(meta.title));
     if (q.get('type') === 'series') {
