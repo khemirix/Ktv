@@ -190,7 +190,11 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
 
   function playLinks(links, title, opts) {
     openModal();
-    return player.open(links, title, opts || {});
+    var playbackOpts = Object.assign({}, opts || {});
+    // Pass the selected FebBox file/share identifiers to subtitle discovery.
+    if (links && links.fid != null) playbackOpts.fid = String(links.fid);
+    if (links && links.shareKey) playbackOpts.shareKey = String(links.shareKey);
+    return player.open(links, title, playbackOpts);
   }
 
   // Only these fields cross into the player. Signed stream URLs, FebBox
