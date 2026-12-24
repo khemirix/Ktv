@@ -191,7 +191,8 @@ var Subtitles = (function () {
       languageName: String(raw.languageName || lang.name || langDisplayName(lang.code) || lang.code),
       nativeName: raw.nativeName ? String(raw.nativeName) : (lang.nativeName || ''),
       format: String(raw.format || 'vtt').toLowerCase(),
-      url: String(directUrl)
+      url: String(directUrl),
+      matchScore: Number.isFinite(Number(raw.matchScore)) ? Number(raw.matchScore) : 0
     };
     if (source) out.source = source;
     if (raw.trackId != null && String(raw.trackId)) out.trackId = String(raw.trackId);
@@ -233,7 +234,13 @@ var Subtitles = (function () {
     return items.filter(function (result) {
       return result && normalizeCode(result.lang) === wanted && result.url;
     }).sort(function (a, b) {
-      return sourceRank(a) - sourceRank(b);
+      var rankA = sourceRank(a);
+      var rankB = sourceRank(b);
+      // Exact FebBox file subtitles remain first. Among external providers,
+      // prefer release matches before applying the provider preference.
+      if (rankA === 0 || rankB === 0) return rankA - rankB;
+      var scoreDiff = (Number(b.matchScore) || 0) - (Number(a.matchScore) || 0);
+      return scoreDiff || (rankA - rankB);
     }).slice(0, max);
   }
 
@@ -251,6 +258,7 @@ var Subtitles = (function () {
     if (meta.imdbId) q.set('imdb', meta.imdbId);
     q.set('type', meta.type === 'tv' ? 'series' : (meta.type || 'movie'));
     if (meta.title) q.set('title', String(meta.title));
+    if (meta.fileName) q.set('fileName', String(meta.fileName).slice(0, 300));
     if (q.get('type') === 'series') {
       if (meta.season) q.set('season', String(meta.season));
       if (meta.episode) q.set('episode', String(meta.episode));
