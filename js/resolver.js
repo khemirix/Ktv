@@ -193,6 +193,35 @@ var Resolver = (function () {
     return usable;
   }
 
+  // ── FEBCloud indexed lookup (no folder traversal during playback) ──
+  async function getFebcloudMatch(opts, type) {
+    if (!opts || !opts.tmdbId) return null;
+    var query = '/api/febcloud/lookup?tmdb_id=' + encodeURIComponent(opts.tmdbId) +
+      '&type=' + encodeURIComponent(type);
+    if (type === 'tv') {
+      query += '&season=' + encodeURIComponent(opts.season || 1) +
+        '&episode=' + encodeURIComponent(opts.episode || 1);
+    }
+    try {
+      var data = await fetchJSON(query);
+      var match = data && data.match;
+      if (!match || !match.shareKey || !match.fid) return null;
+      return match;
+    } catch (err) {
+      // Older deployments may not yet expose the lookup route. Preserve the
+      // existing search path rather than making indexed lookup a hard dependency.
+      return null;
+    }
+  }
+
+  async function resolveIndexedFile(match) {
+    var links = await getLinks(match.shareKey, match.fid);
+    links.fid = String(match.fid);
+    links.shareKey = String(match.shareKey);
+    links.fileName = String(match.fileName || '');
+    return links;
+  }
+
   // ── Size parsing: "3.61 GB" must beat "800 MB" ──────────────────
   function parseSize(value) {
     if (typeof value === 'number') return value;
@@ -460,6 +489,12 @@ var Resolver = (function () {
     var title = opts.title;
     var year = opts.year || '';
 
+    var indexed = await getFebcloudMatch(opts, 'movie');
+    if (indexed) {
+      try { return await resolveIndexedFile(indexed); }
+      catch (indexedError) { /* stale/unplayable index row: continue existing resolver */ }
+    }
+
     var match = await searchTitle(title, year, 'movie');
     var shareKey = await getFebboxId(match.mid || match.id, '1');
     var files = await getAllFiles(shareKey);
@@ -478,6 +513,12 @@ var Resolver = (function () {
     var year = opts.year || '';
     var season = Number(opts.season) || 1;
     var episode = Number(opts.episode) || 1;
+
+    var indexed = await getFebcloudMatch(opts, 'tv');
+    if (indexed) {
+      try { return await resolveIndexedFile(indexed); }
+      catch (indexedError) { /* stale/unplayable index row: continue existing resolver */ }
+    }
 
     var match = await searchTitle(title, year, 'tv');
     var shareKey = await getFebboxId(match.mid || match.id, '2');
