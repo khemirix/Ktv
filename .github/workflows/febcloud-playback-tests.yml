@@ -1,0 +1,20 @@
+name: KTV Playback Syntax Tests
+
+on:
+  pull_request:
+    branches: [main-ktv]
+  push:
+    branches: [feature/febcloud-index-playback]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check playback resolver
+        run: node --check js/resolver.js
+      - name: Check app playback integration
+        run: node --check js/app.js
