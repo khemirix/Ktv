@@ -327,6 +327,7 @@ function _storeItem(item) { var k = ++_cardCounter; _cardItems[k] = item; return
       var links = await Resolver.resolveEpisode({
         title: _tvContext.title,
         year: _tvContext.year,
+        tmdbId: _tvContext.tmdbId,
         season: season,
         episode: episode
       });
