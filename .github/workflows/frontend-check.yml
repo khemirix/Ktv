@@ -19,3 +19,4 @@ jobs:
           node --check js/subtitles.js
           node --check js/preferences.js
           node --check js/player-ui.js
+          node --check js/player-controller.js
