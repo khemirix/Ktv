@@ -315,7 +315,7 @@ var Subtitles = (function () {
       enabled: typeof options.enabled === 'boolean' ? options.enabled : saved.subtitleEnabled !== false,
       language: normalizeCode(options.language) || 'ar',
       results: [],
-      languages: [],
+      languages: LANGUAGE_OPTIONS.map(function (lang) { return Object.assign({}, lang); }),
       choices: [],
       selectedId: '',
       subtitle: null
