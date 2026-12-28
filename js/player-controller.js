@@ -507,7 +507,8 @@ var PlayerController = (function () {
       state.subtitleLanguages = [];
       state.subtitleChoices = [];
       state.subtitleSelectedId = '';
-      state.subtitleLanguage = prefGetLegacy(LANG_KEY) || '';
+      var savedSubtitleLanguage = prefGetLegacy(LANG_KEY) || '';
+      state.subtitleLanguage = savedSubtitleLanguage === 'off' ? 'ar' : (savedSubtitleLanguage || 'ar');
       state.remembered = !!prefGetLegacy(QUALITY_PREF_KEY);
 
       currentContent = buildContent(opts, state.title);
