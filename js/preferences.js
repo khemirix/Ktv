@@ -45,14 +45,14 @@ var PreferencesRepository = (function () {
   function normalizeCode(code) {
     var raw = String(code || '').trim().toLowerCase().replace(/_/g, '-');
     if (!raw || raw === 'off') return '';
-    var map = {
-      pb: 'pt-br', br: 'pt-br', 'pt-br': 'pt-br',
-      'zh-cn': 'zh-cn', cn: 'zh-cn', 'zh-hans': 'zh-cn',
-      'zh-tw': 'zh-tw', 'zh-hant': 'zh-tw',
-      iw: 'he', nb: 'no', nn: 'no', kr: 'ko', ua: 'uk', cz: 'cs', gr: 'el', jp: 'ja'
+    var aliases = {
+      ara: 'ar', arabic: 'ar',
+      eng: 'en', english: 'en',
+      pol: 'pl', polish: 'pl',
+      spa: 'es', spanish: 'es'
     };
-    if (map[raw]) return map[raw];
-    return /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/.test(raw) ? raw : '';
+    var code = aliases[raw] || raw.split('-')[0];
+    return code === 'ar' || code === 'en' || code === 'pl' || code === 'es' ? code : '';
   }
 
   function bool(value, fallback) {
