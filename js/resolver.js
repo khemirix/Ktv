@@ -113,12 +113,23 @@ var Resolver = (function () {
   }
 
   // ── Search: prefer exact title, then year, then first result ────
-  async function searchTitle(title, year, type) {
-    var data = await fetchJSON(
+  async function searchTitle(title, year, type, tmdbId, season, episode) {
+    var searchPath =
       '/api/search?type=' + encodeURIComponent(type) +
       '&title=' + encodeURIComponent(title) +
-      '&year=' + encodeURIComponent(year || '')
-    );
+      '&year=' + encodeURIComponent(year || '');
+    // FEBCloud index lookup requires the exact TMDB ID. Keep it optional so
+    // older callers continue through the unchanged legacy search fallbacks.
+    if (tmdbId !== undefined && tmdbId !== null && String(tmdbId).trim()) {
+      searchPath += '&tmdb_id=' + encodeURIComponent(String(tmdbId).trim());
+    }
+    if (type === 'tv' && Number(season) > 0) {
+      searchPath += '&season=' + encodeURIComponent(String(Number(season)));
+    }
+    if (type === 'tv' && Number(episode) > 0) {
+      searchPath += '&episode=' + encodeURIComponent(String(Number(episode)));
+    }
+    var data = await fetchJSON(searchPath);
     var results = (data && data.list)
       ? data.list
       : (Array.isArray(data) ? data : []);
@@ -460,7 +471,8 @@ var Resolver = (function () {
     var title = opts.title;
     var year = opts.year || '';
 
-    var match = await searchTitle(title, year, 'movie');
+    var tmdbId = opts.tmdbId || opts.tmdb_id || opts.tmdbID || '';
+    var match = await searchTitle(title, year, 'movie', tmdbId);
     var shareKey = await getFebboxId(match.mid || match.id, '1');
     var files = await getAllFiles(shareKey);
     var videos = files.filter(isVideo);
@@ -479,7 +491,8 @@ var Resolver = (function () {
     var season = Number(opts.season) || 1;
     var episode = Number(opts.episode) || 1;
 
-    var match = await searchTitle(title, year, 'tv');
+    var tmdbId = opts.tmdbId || opts.tmdb_id || opts.tmdbID || '';
+    var match = await searchTitle(title, year, 'tv', tmdbId, season, episode);
     var shareKey = await getFebboxId(match.mid || match.id, '2');
     var rootFiles = await getAllFiles(shareKey);
 
