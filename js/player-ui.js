@@ -190,8 +190,9 @@ var PlayerUI = (function () {
 
       var langList = el('subtitleLanguageList');
       var languages = (s.subtitleLanguages || []).filter(function (lang) {
-        // Only languages that actually have valid results are sent by the API.
-        return lang && lang.code && (Number(lang.count) || 0) > 0;
+        // Keep the four supported choices visible even when a title has no
+        // result in that language; selecting one then shows an empty result.
+        return lang && lang.code;
       });
       var langKey = languages.map(function (l) {
         return l.code + ':' + (l.nativeName || l.name || l.label || l.code) + ':' + (l.count || 0);
