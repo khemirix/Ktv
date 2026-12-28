@@ -473,7 +473,21 @@ var Resolver = (function () {
 
     var tmdbId = opts.tmdbId || opts.tmdb_id || opts.tmdbID || '';
     var match = await searchTitle(title, year, 'movie', tmdbId);
-    var shareKey = await getFebboxId(match.mid || match.id, '1');
+    var shareKey = match.mid || match.id;
+    // A FEBCloud index hit already contains the exact FebBox share and file IDs.
+    // Resolve that exact file directly instead of treating its share key as a Showbox ID.
+    if (match.fid !== undefined && match.fid !== null) {
+      return await resolveBestLinksForFiles(String(shareKey), [{
+        fid: String(match.fid),
+        file_name: match.file_name || '',
+        file_size: match.file_size || 0
+      }], {
+        maxCandidates: 1,
+        emptyMessage: 'Indexed FEBCloud file is not a video',
+        emptyLinksMessage: 'No streaming links were returned for this indexed movie'
+      });
+    }
+    shareKey = await getFebboxId(shareKey, '1');
     var files = await getAllFiles(shareKey);
     var videos = files.filter(isVideo);
     if (!videos.length) throw new Error('No video files found in this share');
@@ -493,7 +507,21 @@ var Resolver = (function () {
 
     var tmdbId = opts.tmdbId || opts.tmdb_id || opts.tmdbID || '';
     var match = await searchTitle(title, year, 'tv', tmdbId, season, episode);
-    var shareKey = await getFebboxId(match.mid || match.id, '2');
+    var shareKey = match.mid || match.id;
+    // Exact episode hit from FEBCloud: resolve the indexed file without
+    // walking the share tree or guessing an episode from filenames.
+    if (match.fid !== undefined && match.fid !== null) {
+      return await resolveBestLinksForFiles(String(shareKey), [{
+        fid: String(match.fid),
+        file_name: match.file_name || '',
+        file_size: match.file_size || 0
+      }], {
+        maxCandidates: 1,
+        emptyMessage: 'Indexed FEBCloud episode is not a video',
+        emptyLinksMessage: 'No streaming links were returned for this indexed episode'
+      });
+    }
+    shareKey = await getFebboxId(shareKey, '2');
     var rootFiles = await getAllFiles(shareKey);
 
     var seasonFolders = rootFiles.filter(function (f) {
