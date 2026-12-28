@@ -1,0 +1,22 @@
+name: Frontend syntax checks
+
+on:
+  push:
+    branches: [main-ktv, feature/four-language-subtitles]
+  pull_request:
+    branches: [main-ktv]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check changed player modules
+        run: |
+          node --check js/subtitles.js
+          node --check js/preferences.js
+          node --check js/player-ui.js
+          node --check js/player-controller.js

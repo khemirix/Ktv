@@ -19,6 +19,12 @@ var Subtitles = (function () {
 
   var SIZES = { small: '0.9rem', medium: '1.15rem', large: '1.45rem', xlarge: '1.8rem' };
   var BACKGROUNDS = { none: 'transparent', dark: 'rgba(0,0,0,.65)', solid: '#000' };
+  var LANGUAGE_OPTIONS = [
+    { code: 'ar', name: 'Arabic', nativeName: 'العربية' },
+    { code: 'en', name: 'English', nativeName: 'English' },
+    { code: 'pl', name: 'Polish', nativeName: 'Polski' },
+    { code: 'es', name: 'Spanish', nativeName: 'Español' }
+  ];
 
   function base() {
     // Subtitles use the Vercel resolver because FEBBOX_SESSION_COOKIE is
@@ -52,11 +58,13 @@ var Subtitles = (function () {
   function preferences() {
     var api = preferencesApi();
     if (api) return api.get();
-    var legacy = normalizeCode(storageGet(LANG_KEY, ''));
+    var rawLegacy = storageGet(LANG_KEY, '');
+    var isOff = String(rawLegacy).trim().toLowerCase() === 'off';
+    var legacy = normalizeCode(rawLegacy);
     return {
       subtitleLanguage: legacy || 'ar',
-      subtitleEnabled: legacy !== 'off',
-      subtitleHasSaved: !!legacy,
+      subtitleEnabled: !isOff,
+      subtitleHasSaved: isOff || !!legacy,
       subtitleSize: storageGet(SIZE_KEY, 'medium'),
       subtitleBackground: storageGet(BG_KEY, 'dark')
     };
@@ -81,14 +89,14 @@ var Subtitles = (function () {
   function normalizeCode(code) {
     var raw = String(code || '').trim().toLowerCase().replace(/_/g, '-');
     if (!raw || raw === 'off') return '';
-    var map = {
-      pb: 'pt-br', br: 'pt-br', 'pt-br': 'pt-br',
-      'zh-cn': 'zh-cn', cn: 'zh-cn', 'zh-hans': 'zh-cn',
-      'zh-tw': 'zh-tw', 'zh-hant': 'zh-tw',
-      iw: 'he', nb: 'no', nn: 'no', kr: 'ko', ua: 'uk', cz: 'cs', gr: 'el', jp: 'ja'
+    var aliases = {
+      ara: 'ar', arabic: 'ar',
+      eng: 'en', english: 'en',
+      pol: 'pl', polish: 'pl',
+      spa: 'es', spanish: 'es'
     };
-    if (map[raw]) return map[raw];
-    return /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i.test(raw) ? raw : '';
+    var code = aliases[raw] || raw.split('-')[0];
+    return code === 'ar' || code === 'en' || code === 'pl' || code === 'es' ? code : '';
   }
 
   function langDisplayName(code) {
@@ -200,30 +208,19 @@ var Subtitles = (function () {
   }
 
   function languagesFromResults(results, apiLanguages) {
-    var map = {};
-    var order = [];
-    function add(lang, countDelta) {
-      var n = normalizeLanguage(lang);
-      if (!n) return;
-      if (!map[n.code]) {
-        map[n.code] = { code: n.code, name: n.name, nativeName: n.nativeName || '', count: 0 };
-        order.push(n.code);
-      }
-      if (n.name && !map[n.code].name) map[n.code].name = n.name;
-      if (n.nativeName && !map[n.code].nativeName) map[n.code].nativeName = n.nativeName;
-      if (countDelta) map[n.code].count += countDelta;
-    }
-
-    // Server-provided languages only contribute metadata/ordering; counts are
-    // always derived from the actual valid results to avoid double-counting.
-    (Array.isArray(apiLanguages) ? apiLanguages : []).forEach(function (lang) { add(lang, 0); });
-    (Array.isArray(results) ? results : []).forEach(function (r) {
-      if (!r || !r.lang) return;
-      add({ code: r.lang, name: r.languageName, nativeName: r.nativeName }, 1);
+    var counts = Object.create(null);
+    (Array.isArray(results) ? results : []).forEach(function (result) {
+      var code = result && normalizeCode(result.lang);
+      if (code) counts[code] = (counts[code] || 0) + 1;
     });
-
-    return order.map(function (code) { return map[code]; }).filter(function (l) { return l.count > 0; })
-      .sort(function (a, b) { return (b.count - a.count) || String(a.name || a.code).localeCompare(String(b.name || b.code)); });
+    return LANGUAGE_OPTIONS.map(function (lang) {
+      return {
+        code: lang.code,
+        name: lang.name,
+        nativeName: lang.nativeName,
+        count: counts[lang.code] || 0
+      };
+    });
   }
 
   function bestForLanguage(results, code, limit) {
@@ -318,7 +315,7 @@ var Subtitles = (function () {
       enabled: typeof options.enabled === 'boolean' ? options.enabled : saved.subtitleEnabled !== false,
       language: normalizeCode(options.language) || 'ar',
       results: [],
-      languages: [],
+      languages: LANGUAGE_OPTIONS.map(function (lang) { return Object.assign({}, lang); }),
       choices: [],
       selectedId: '',
       subtitle: null
